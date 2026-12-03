@@ -1,0 +1,13 @@
+node_modules/
+.next/
+out/
+dist/
+coverage/
+.env
+.env.local
+.env.*.local
+*.log
+server/.mongo-memory/
+.DS_Store
+graphify-out/
+.claude/

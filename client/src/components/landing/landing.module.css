@@ -1,0 +1,352 @@
+/* Hero triptych, adapted from the Autonomous Ops design (flat surfaces, warm shadows). */
+
+.cards {
+  display: grid;
+  gap: 24px;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+}
+@media (min-width: 1024px) {
+  .cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+.card {
+  position: relative;
+  display: grid;
+  grid-template-rows: 72fr 28fr;
+  aspect-ratio: 0.781;
+  width: 100%;
+  max-width: 384px;
+  margin: 0 auto;
+  overflow: hidden;
+  border: 1px solid rgb(255 233 218 / 96%);
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: 4px 12px 24px rgb(44 35 29 / 11%), 0 2px 6px rgb(44 35 29 / 3.5%);
+  container-type: inline-size;
+}
+/* Product card first on phones; centre on desktop. */
+.primary {
+  order: -1;
+}
+@media (min-width: 1024px) {
+  .primary {
+    order: 0;
+  }
+  .card {
+    max-width: none;
+  }
+}
+
+.panel {
+  position: relative;
+  margin: 8px 8px 0;
+  overflow: hidden;
+  border-radius: 16px;
+  background: #fffaf6;
+}
+.panelWarm {
+  background: #fff4ec;
+}
+
+.copy {
+  position: relative;
+  padding: 24px 24px 16px;
+}
+.copy h3 {
+  margin: 0 0 4px;
+  color: #282828;
+  font-size: 1.25rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.copy p {
+  margin: 0;
+  max-width: 80%;
+  color: #777;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+}
+.cornerIcon {
+  position: absolute;
+  right: 24px;
+  top: 24px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  background: #ffdfca;
+  color: #ff6900;
+}
+
+/* ---------- card 1: live run timeline ---------- */
+.timeline {
+  position: absolute;
+  top: 6%;
+  left: 18%;
+  right: 18%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #c24e02;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.timeline i {
+  width: 18%;
+  border-top: 1px dashed rgb(190 139 96 / 70%);
+}
+.bars {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  bottom: 14%;
+  height: 60%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+.bar {
+  width: 2.4%;
+  height: var(--h);
+  border-radius: 999px;
+  background: rgb(255 219 196 / 72%);
+}
+.barActive {
+  width: 2.8%;
+  background: #ff6900;
+  box-shadow: 0 0 6px rgb(255 105 0 / 30%);
+}
+.chip {
+  position: absolute;
+  top: 17%;
+  left: 50%;
+  translate: -50% 0;
+  padding: 4px 12px;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  background: #ff6900;
+  box-shadow: 0 0 0 1px #ff6900, 0 4px 8px rgb(69 38 18 / 24%);
+  color: #fff;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.axis {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: 5%;
+  display: flex;
+  justify-content: space-between;
+  color: #888;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  letter-spacing: 0.04em;
+}
+
+/* ---------- card 2: prompt to workflow ---------- */
+.assistant {
+  position: absolute;
+  top: 8%;
+  left: 7%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #c24e02;
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+}
+.badge {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  background: #ffdfca;
+  color: #ff6900;
+}
+.question {
+  position: absolute;
+  top: 22%;
+  left: 7%;
+  right: 7%;
+  margin: 0;
+  color: #151515;
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.prompt {
+  position: absolute;
+  top: 34%;
+  left: 7%;
+  right: 7%;
+  height: 38%;
+  padding: 12px 16px;
+  border: 1px solid #d6ccc6;
+  border-radius: 12px;
+  background: #fff;
+  color: #6b6b6b;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  overflow: hidden;
+}
+.prompt b {
+  color: #282828;
+  font-weight: 500;
+}
+.caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -2px;
+  background: #ff6900;
+  animation: blink 1.1s steps(1) infinite;
+}
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+.automate {
+  position: absolute;
+  top: 78%;
+  left: 7%;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 12px 0 16px;
+  border-radius: 999px;
+  background: #ff6b05;
+  box-shadow: 0 8px 20px rgb(255 105 0 / 42%), 0 2px 6px rgb(255 105 0 / 30%);
+  color: #fff;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+}
+.sparkle {
+  width: 20px;
+  height: 20px;
+}
+.cursor {
+  position: absolute;
+  top: 86%;
+  left: 40%;
+  width: 18px;
+  aspect-ratio: 0.72;
+  z-index: 3;
+  isolation: isolate;
+  filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff) drop-shadow(1px 2px 1px rgb(0 0 0 / 48%));
+}
+.cursor::before,
+.cursor::after {
+  content: '';
+  position: absolute;
+  clip-path: polygon(0 0, 94% 62%, 57% 67%, 38% 100%);
+}
+.cursor::before {
+  inset: 0;
+  background: #050505;
+}
+.cursor::after {
+  inset: -11%;
+  z-index: -1;
+  background: #fff;
+}
+
+/* ---------- card 3: self healing ---------- */
+.metric {
+  position: absolute;
+  top: 8%;
+  left: 6%;
+}
+.metricLabel {
+  margin-bottom: 4px;
+  color: #676767;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+}
+.metricRow {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.metricRow strong {
+  color: #e85d00;
+  font-size: 1.875rem;
+  line-height: 2.25rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.metricRow span {
+  color: #4d8c35;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 600;
+}
+.flow {
+  position: absolute;
+  top: 38%;
+  left: 0;
+  width: 100%;
+  height: 54%;
+  display: block;
+  pointer-events: none;
+}
+.tag {
+  position: absolute;
+  z-index: 2;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 95%);
+  box-shadow: 0 1px 3px rgb(44 35 29 / 8%);
+  color: #282828;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 600;
+  white-space: nowrap;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+}
+.tagA {
+  top: 33%;
+  right: 7%;
+}
+.tagB {
+  top: 66%;
+  left: 6%;
+}
+.tagC {
+  top: 82%;
+  right: 7%;
+}
+
+/* ---------- entrance ---------- */
+.pending .card {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pending .card {
+    opacity: 1;
+  }
+  .caret {
+    animation: none;
+  }
+}
