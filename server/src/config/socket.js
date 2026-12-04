@@ -18,7 +18,7 @@ const MAX_SUBSCRIPTIONS = 20;
 
 function initSocket(httpServer) {
   const io = new Server(httpServer, {
-    cors: { origin: env.clientUrl, credentials: true },
+    cors: { origin: env.clientUrls, credentials: true },
     maxHttpBufferSize: 64 * 1024,
     pingInterval: 20000,
     pingTimeout: 20000,

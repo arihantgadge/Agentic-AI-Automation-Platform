@@ -227,8 +227,8 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"   # CRE
 |---|---|---|
 | `NODE_ENV` | no | `development` |
 | `PORT` | no | `5000` |
-| `CLIENT_URL` | yes | Allowed CORS + Socket.IO origin; OAuth redirects land here. `http://localhost:3000` (3001 on this machine) |
-| `MONGO_URI` | no | Empty → in-memory MongoDB |
+| `CLIENT_URL` | yes | Allowed CORS + Socket.IO origin(s), comma-separated; the first is where OAuth redirects land. `http://localhost:3000` (3001 on this machine) |
+| `MONGO_URI` | in production | Empty → in-memory MongoDB in development. **Required when `NODE_ENV=production`**; a failed connection stops the server instead of falling back |
 | `REDIS_URL` | no | Empty or unreachable → in-memory queue |
 | `JWT_SECRET` | yes in prod | In dev, a random secret is generated per process if missing (logins reset on restart) |
 | `JWT_EXPIRES_IN` | no | `7d` |

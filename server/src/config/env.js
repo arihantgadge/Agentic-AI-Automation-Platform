@@ -19,7 +19,15 @@ const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   isProduction,
   port: Number(process.env.PORT) || 5000,
-  clientUrl: process.env.CLIENT_URL || 'http://localhost:3000',
+  // CLIENT_URL may list several origins separated by commas (e.g. the Vercel URL and localhost).
+  // The first one is the app's main URL, used for OAuth redirects.
+  clientUrls: (process.env.CLIENT_URL || 'http://localhost:3000')
+    .split(',')
+    .map((u) => u.trim().replace(/\/+$/, ''))
+    .filter(Boolean),
+  get clientUrl() {
+    return this.clientUrls[0];
+  },
 
   mongoUri: process.env.MONGO_URI || '',
   redisUrl: process.env.REDIS_URL || '',

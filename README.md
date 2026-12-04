@@ -15,6 +15,7 @@ Describe an automation in plain English. Agentflow turns it into an editable wor
 - [How a run works](#how-a-run-works)
 - [Tech stack](#tech-stack)
 - [Getting started](#getting-started)
+- [Deployment](#deployment)
 - [Configuration](#configuration)
 - [Project structure](#project-structure)
 - [Architecture](#architecture)
@@ -125,6 +126,12 @@ With nothing else configured, Agentflow runs on:
 
 Setting `MONGO_URI`, `REDIS_URL`, `OPENROUTER_API_KEY` or `GEMINI_API_KEY` switches each part to the real service. In-memory data is cleared whenever the API restarts.
 
+## Deployment
+
+The frontend deploys to **Vercel**, the API to **Render** (using the included [`render.yaml`](render.yaml) Blueprint), and the database to **MongoDB Atlas**, all on free tiers. Follow the step-by-step guide in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+In production (`NODE_ENV=production`) the API requires `MONGO_URI` and `JWT_SECRET`; the in-memory database is for local development only.
+
 ## Configuration
 
 ### `server/.env`
@@ -132,7 +139,7 @@ Setting `MONGO_URI`, `REDIS_URL`, `OPENROUTER_API_KEY` or `GEMINI_API_KEY` switc
 | Variable | Required | Description |
 |---|---|---|
 | `PORT` | no | API port (default `5000`) |
-| `CLIENT_URL` | yes | URL of the app; used for CORS, Socket.IO and OAuth redirects |
+| `CLIENT_URL` | yes | URL of the app; used for CORS, Socket.IO and OAuth redirects. Several URLs can be listed separated by commas; the first is the main one |
 | `JWT_SECRET` | yes | Secret for signing login tokens |
 | `JWT_EXPIRES_IN` | no | Login lifetime (default `7d`) |
 | `CREDENTIAL_ENCRYPTION_KEY` | for integrations | 64 hex characters used to encrypt OAuth tokens |
@@ -180,7 +187,8 @@ Setting `MONGO_URI`, `REDIS_URL`, `OPENROUTER_API_KEY` or `GEMINI_API_KEY` switc
 │       ├── queues/         BullMQ and in-memory queue, execution worker
 │       ├── models/         Mongoose models
 │       └── config/         environment, database, Socket.IO
-├── docs/                   original specification
+├── docs/                   deployment guide and original specification
+├── render.yaml             Render Blueprint for the API
 ├── spec.md                 full product and technical specification
 └── README.md
 ```

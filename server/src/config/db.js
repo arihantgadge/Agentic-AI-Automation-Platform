@@ -35,13 +35,20 @@ async function startInMemory() {
 async function connectDB() {
   mongoose.set('strictQuery', true);
 
+  // In production the in-memory fallback would silently lose every user's data on restart,
+  // so a real MongoDB is required and a bad connection stops the server instead.
+  if (env.isProduction && !env.mongoUri) {
+    throw new Error('MONGO_URI is required in production (the in-memory database is for local development only)');
+  }
+
   if (env.mongoUri) {
     try {
-      await mongoose.connect(env.mongoUri, { serverSelectionTimeoutMS: 5000 });
+      await mongoose.connect(env.mongoUri, { serverSelectionTimeoutMS: env.isProduction ? 15000 : 5000 });
       state.mode = 'mongodb';
       logger.info('MongoDB connected');
       return state.mode;
     } catch (err) {
+      if (env.isProduction) throw new Error(`MongoDB connection failed: ${err.message}`);
       logger.warn(`MongoDB connection failed (${err.message}) - falling back to in-memory`);
     }
   } else {
