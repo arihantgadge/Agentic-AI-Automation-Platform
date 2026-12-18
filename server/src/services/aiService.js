@@ -74,19 +74,36 @@ function getGemini() {
   return geminiClient;
 }
 
-/** Model that worked or was discovered; reused so the lookup happens once per process. */
+/** Model that last worked; reused so a working model is tried first. */
 let resolvedGeminiModel = null;
+/** Ranked models from ListModels, cached for the life of the process. */
+let discoveredGeminiModels = null;
+const MAX_GEMINI_MODELS_PER_CALL = 3;
 
 function isModelNotFound(err) {
   const text = `${err?.status || ''} ${err?.message || ''}`;
   return /\b404\b|NOT_FOUND|is not found|not supported for generateContent/i.test(text);
 }
 
+/** Temporary overload: worth trying another model now and retrying later. */
+function isOverloaded(err) {
+  const text = `${err?.status || ''} ${err?.message || ''}`;
+  return /\b(500|502|503|504)\b|UNAVAILABLE|overloaded|high demand|timed out/i.test(text) || /"INTERNAL"/.test(text);
+}
+
+/** Rate limit or quota: another model may still have quota left. */
+function isRateLimited(err) {
+  const text = `${err?.status || ''} ${err?.message || ''}`;
+  return /\b429\b|RESOURCE_EXHAUSTED|rate.?limit|quota/i.test(text);
+}
+
 /**
- * Picks the newest stable "flash" text model this API key can call, using the ListModels API.
- * Model aliases come and go, so this keeps AI steps working without a code change.
+ * Ranks the stable "flash" text models this API key can call, using the ListModels API:
+ * newest version first, full models before "lite". Model aliases come and go and single
+ * models get overloaded, so this keeps AI steps working without a code change.
  */
-async function discoverGeminiModel() {
+async function discoverGeminiModels() {
+  if (discoveredGeminiModels) return discoveredGeminiModels;
   const names = [];
   const pager = await getGemini().models.list({ config: { pageSize: 100 } });
   for await (const m of pager) {
@@ -95,39 +112,56 @@ async function discoverGeminiModel() {
     names.push(String(m.name || '').replace(/^models\//, ''));
   }
   const usable = names.filter(
-    (n) => /^gemini-[\d.]+-flash/.test(n) && !/lite|preview|exp|image|tts|audio|live|thinking|embedding/i.test(n)
+    (n) => /^gemini-[\d.]+-flash/.test(n) && !/preview|exp|image|tts|audio|live|thinking|embedding/i.test(n)
   );
   const version = (n) => (n.match(/^gemini-([\d.]+)/)?.[1] || '0').split('.').map(Number);
+  const isLite = (n) => /lite/i.test(n);
   usable.sort((a, b) => {
+    if (isLite(a) !== isLite(b)) return isLite(a) ? 1 : -1;
     const [va, vb] = [version(a), version(b)];
     for (let i = 0; i < Math.max(va.length, vb.length); i += 1) {
       if ((vb[i] || 0) !== (va[i] || 0)) return (vb[i] || 0) - (va[i] || 0);
     }
     return a.length - b.length; // prefer the plain name over dated variants
   });
-  return usable[0] || null;
+  discoveredGeminiModels = usable;
+  return usable;
 }
 
+/**
+ * Tries the preferred model, then (on "not found", overload or rate limit) up to two other
+ * available models. The last error is rethrown so recovery can classify and retry it.
+ */
 async function callGemini(opts) {
   const preferred = resolvedGeminiModel || env.gemini.model || DEFAULT_GEMINI_MODEL;
-  try {
-    const text = await callGeminiModel(preferred, opts);
-    resolvedGeminiModel = preferred;
-    return text;
-  } catch (err) {
-    if (!isModelNotFound(err)) throw err;
-    let fallback = null;
+  const tried = [];
+  let lastErr;
+  let candidates = [preferred];
+  for (let i = 0; i < candidates.length && tried.length < MAX_GEMINI_MODELS_PER_CALL; i += 1) {
+    const model = candidates[i];
+    tried.push(model);
     try {
-      fallback = await discoverGeminiModel();
-    } catch (listErr) {
-      logger.warn('Gemini model discovery failed', { error: listErr.message });
+      const text = await callGeminiModel(model, opts);
+      if (model !== resolvedGeminiModel && model !== preferred) {
+        logger.warn(`Gemini model "${preferred}" failed; used "${model}" (set GEMINI_MODEL to choose one)`);
+      }
+      resolvedGeminiModel = model;
+      return text;
+    } catch (err) {
+      lastErr = err;
+      const switchable = isModelNotFound(err) || isOverloaded(err) || isRateLimited(err);
+      if (!switchable) throw err;
+      if (isModelNotFound(err) && model === resolvedGeminiModel) resolvedGeminiModel = null;
+      if (candidates.length === 1) {
+        try {
+          candidates = [preferred, ...(await discoverGeminiModels()).filter((m) => m !== preferred)];
+        } catch (listErr) {
+          logger.warn('Gemini model discovery failed', { error: listErr.message });
+        }
+      }
     }
-    if (!fallback || fallback === preferred) throw err;
-    logger.warn(`Gemini model "${preferred}" is unavailable; using "${fallback}" (set GEMINI_MODEL to choose one)`);
-    const text = await callGeminiModel(fallback, opts);
-    resolvedGeminiModel = fallback;
-    return text;
   }
+  throw lastErr;
 }
 
 async function callGeminiModel(model, { system, prompt, json, temperature = 0.2 }) {
@@ -176,16 +210,21 @@ async function complete({ system, prompt, json = false, temperature }) {
     throw err;
   }
   const failures = [];
+  const errors = [];
   for (const p of providers) {
     try {
       const text = await p.call({ system, prompt, json, temperature });
       return { text, provider: p.name };
     } catch (err) {
+      errors.push(err);
       failures.push(`${p.name}: ${err.message}`);
     }
   }
   const err = new Error(`All AI providers failed: ${failures.join('; ')}`);
-  err.code = 'API_FAILURE';
+  // Overload and rate limits pass with time, so let the recovery agent retry them with backoff.
+  if (errors.some(isRateLimited)) err.code = 'RATE_LIMIT';
+  else if (errors.every((e) => isOverloaded(e) || isRateLimited(e))) err.code = 'TRANSIENT';
+  else err.code = 'API_FAILURE';
   throw err;
 }
 
