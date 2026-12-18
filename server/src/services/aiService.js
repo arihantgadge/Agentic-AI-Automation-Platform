@@ -74,12 +74,68 @@ function getGemini() {
   return geminiClient;
 }
 
-async function callGemini({ system, prompt, json, temperature = 0.2 }) {
+/** Model that worked or was discovered; reused so the lookup happens once per process. */
+let resolvedGeminiModel = null;
+
+function isModelNotFound(err) {
+  const text = `${err?.status || ''} ${err?.message || ''}`;
+  return /\b404\b|NOT_FOUND|is not found|not supported for generateContent/i.test(text);
+}
+
+/**
+ * Picks the newest stable "flash" text model this API key can call, using the ListModels API.
+ * Model aliases come and go, so this keeps AI steps working without a code change.
+ */
+async function discoverGeminiModel() {
+  const names = [];
+  const pager = await getGemini().models.list({ config: { pageSize: 100 } });
+  for await (const m of pager) {
+    const actions = m.supportedActions || m.supportedGenerationMethods || [];
+    if (actions.length && !actions.includes('generateContent')) continue;
+    names.push(String(m.name || '').replace(/^models\//, ''));
+  }
+  const usable = names.filter(
+    (n) => /^gemini-[\d.]+-flash/.test(n) && !/lite|preview|exp|image|tts|audio|live|thinking|embedding/i.test(n)
+  );
+  const version = (n) => (n.match(/^gemini-([\d.]+)/)?.[1] || '0').split('.').map(Number);
+  usable.sort((a, b) => {
+    const [va, vb] = [version(a), version(b)];
+    for (let i = 0; i < Math.max(va.length, vb.length); i += 1) {
+      if ((vb[i] || 0) !== (va[i] || 0)) return (vb[i] || 0) - (va[i] || 0);
+    }
+    return a.length - b.length; // prefer the plain name over dated variants
+  });
+  return usable[0] || null;
+}
+
+async function callGemini(opts) {
+  const preferred = resolvedGeminiModel || env.gemini.model || DEFAULT_GEMINI_MODEL;
+  try {
+    const text = await callGeminiModel(preferred, opts);
+    resolvedGeminiModel = preferred;
+    return text;
+  } catch (err) {
+    if (!isModelNotFound(err)) throw err;
+    let fallback = null;
+    try {
+      fallback = await discoverGeminiModel();
+    } catch (listErr) {
+      logger.warn('Gemini model discovery failed', { error: listErr.message });
+    }
+    if (!fallback || fallback === preferred) throw err;
+    logger.warn(`Gemini model "${preferred}" is unavailable; using "${fallback}" (set GEMINI_MODEL to choose one)`);
+    const text = await callGeminiModel(fallback, opts);
+    resolvedGeminiModel = fallback;
+    return text;
+  }
+}
+
+async function callGeminiModel(model, { system, prompt, json, temperature = 0.2 }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
     const response = await getGemini().models.generateContent({
-      model: env.gemini.model || DEFAULT_GEMINI_MODEL,
+      model,
       contents: prompt,
       config: {
         systemInstruction: system,
