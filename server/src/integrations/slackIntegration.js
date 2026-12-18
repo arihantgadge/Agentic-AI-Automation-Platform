@@ -92,7 +92,48 @@ class SlackIntegration extends BaseIntegration {
       const data = await this.call('chat.postMessage', credentials, { channel, text, unfurl_links: false });
       return { ts: data.ts, channel: data.channel };
     }
+    if (action === 'latest') {
+      // Used when a "New Slack message" trigger is run by hand: the newest matching message stands in for the event.
+      const channelId = await this.resolveChannelId(String(config.channel || ''), credentials);
+      const data = await this.call('conversations.history', credentials, { channel: channelId, limit: '50' }, { form: true });
+      const keyword = String(config.keyword || '').trim().toLowerCase();
+      const msg = (data.messages || []).find(
+        (m) => !m.subtype && m.text && (!keyword || m.text.toLowerCase().includes(keyword))
+      );
+      if (!msg) {
+        throw new StepError('MISSING_FIELDS', `No message${keyword ? ` containing "${keyword}"` : ''} found in ${config.channel} yet. Post one there first.`);
+      }
+      return { text: msg.text, user: msg.user || '', channel: channelId, ts: msg.ts };
+    }
     return super.execute(action, config, credentials);
+  }
+
+  /** Accepts "#name", "name" or a channel ID; returns the channel ID. */
+  async resolveChannelId(channel, credentials) {
+    const value = channel.trim();
+    if (!value) throw new StepError('MISSING_FIELDS', 'Slack channel is required');
+    if (/^[CG][A-Z0-9]{6,}$/.test(value)) return value;
+    const name = value.replace(/^#/, '').toLowerCase();
+    let cursor = '';
+    for (let page = 0; page < 10; page += 1) {
+      const data = await this.call(
+        'conversations.list',
+        credentials,
+        { types: 'public_channel', exclude_archived: 'true', limit: '200', ...(cursor ? { cursor } : {}) },
+        { form: true }
+      );
+      const hit = (data.channels || []).find((c) => c.name === name);
+      if (hit) {
+        // The bot must be a member to read history; joining a public channel needs channels:join, so ask instead.
+        if (hit.is_member === false) {
+          throw new StepError('PERMISSION_DENIED', `PERMISSION_DENIED: add the Agentflow app to #${name} first (in Slack: /invite @Agentflow)`);
+        }
+        return hit.id;
+      }
+      cursor = data.response_metadata?.next_cursor || '';
+      if (!cursor) break;
+    }
+    throw new StepError('API_FAILURE', `Slack channel #${name} not found. Check the channel name.`);
   }
 
   async revoke(credentials) {

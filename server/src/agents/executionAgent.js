@@ -15,6 +15,12 @@ const ACTIONS = {
   'action.http.request': ['http', 'request'],
 };
 
+/** Event triggers that fetch the latest real item when run without an event: nodeType -> [provider, action]. */
+const SAMPLE_EVENT = {
+  'trigger.gmail.newEmail': ['gmail', 'latest'],
+  'trigger.slack.newMessage': ['slack', 'latest'],
+};
+
 const MAX_DELAY_SECONDS = 3600;
 
 function triggerOutput(nodeType, config, input) {
@@ -75,7 +81,13 @@ function compare(left, operator, right) {
 async function runNode({ node, def, config, input, incoming = [], deps }) {
   const type = node.data.nodeType;
 
-  if (def.category === 'trigger') return triggerOutput(type, config, input);
+  if (def.category === 'trigger') {
+    // Event triggers run by hand have no event to start from: use the newest matching email or message instead.
+    const hasEvent = input && typeof input === 'object' && Object.keys(input).length > 0;
+    const sample = !hasEvent && deps?.integrations && SAMPLE_EVENT[type];
+    if (sample) return triggerOutput(type, config, await deps.integrations.execute(sample[0], sample[1], config));
+    return triggerOutput(type, config, input);
+  }
 
   if (def.category === 'action') {
     const route = ACTIONS[type];

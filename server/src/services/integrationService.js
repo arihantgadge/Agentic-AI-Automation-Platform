@@ -371,10 +371,18 @@ async function assertPublicUrl(rawUrl) {
   return url;
 }
 
+/** Short, single-line error text from an upstream response body, if it has one. */
+function upstreamMessage(data) {
+  const raw = typeof data === 'string' ? data : data?.message || data?.error?.message || data?.error || '';
+  return String(typeof raw === 'string' ? raw : '').replace(/\s+/g, ' ').trim().slice(0, 160);
+}
+
 async function httpRequest(config) {
   const url = await assertPublicUrl(config.url);
   const method = (config.method || 'GET').toUpperCase();
   const headers = config.headers && typeof config.headers === 'object' ? { ...config.headers } : {};
+  // Many public APIs (GitHub among them) reject requests without a User-Agent.
+  if (!Object.keys(headers).some((h) => h.toLowerCase() === 'user-agent')) headers['User-Agent'] = 'Agentflow/1.0';
   let body;
   if (config.body !== undefined && config.body !== null && config.body !== '' && !['GET', 'HEAD'].includes(method)) {
     body = typeof config.body === 'string' ? config.body : JSON.stringify(config.body);
@@ -401,10 +409,22 @@ async function httpRequest(config) {
       /* keep text */
     }
   }
-  if (res.status === 429) throw new StepError('RATE_LIMIT', `HTTP 429 from ${url.host}`);
-  if (res.status === 401 || res.status === 403) throw new StepError('AUTH_EXPIRED', `HTTP ${res.status} from ${url.host}`);
-  if (res.status >= 500) throw new StepError('TRANSIENT', `HTTP ${res.status} from ${url.host}`);
-  if (res.status >= 400) throw new StepError('API_FAILURE', `HTTP ${res.status} from ${url.host}`);
+  if (res.status >= 400) {
+    const detail = upstreamMessage(data);
+    const where = `HTTP ${res.status} from ${url.host}${detail ? `: ${detail}` : ''}`;
+    const rateLimited =
+      res.status === 429 ||
+      res.headers.get('x-ratelimit-remaining') === '0' ||
+      res.headers.has('retry-after') ||
+      /rate.?limit|too many requests/i.test(detail);
+    if (rateLimited) throw new StepError('RATE_LIMIT', where);
+    // A plain HTTP step has no integration to reconnect: 401/403 means the URL needs auth headers or is forbidden.
+    if (res.status === 401 || res.status === 403) {
+      throw new StepError('PERMISSION_DENIED', `${where}. The API refused access; add an Authorization header or use a public URL.`);
+    }
+    if (res.status >= 500) throw new StepError('TRANSIENT', where);
+    throw new StepError('API_FAILURE', where);
+  }
   return { status: res.status, data };
 }
 

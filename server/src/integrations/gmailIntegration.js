@@ -80,8 +80,54 @@ class GmailIntegration extends GoogleIntegration {
       return { messages, count: messages.length };
     }
 
+    if (action === 'latest') {
+      // Used when a "New Gmail email" trigger is run by hand: the newest matching email stands in for the event.
+      const q = [config.query, config.label ? `label:${config.label}` : 'in:inbox'].filter(Boolean).join(' ');
+      const list = await this.request(`${API}/messages?${new URLSearchParams({ maxResults: '1', q })}`, { headers: this.auth(credentials) });
+      const id = list.messages?.[0]?.id;
+      if (!id) throw new StepError('MISSING_FIELDS', `No email matches "${q}" yet. Send yourself a matching email, or change the trigger's search filter.`);
+      const m = await this.request(`${API}/messages/${id}?format=full`, { headers: this.auth(credentials) });
+      const header = (name) => m.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value || '';
+      return {
+        from: header('From'),
+        to: header('To'),
+        subject: header('Subject'),
+        body: messageText(m.payload) || m.snippet || '',
+        messageId: m.id,
+        receivedAt: m.internalDate ? new Date(Number(m.internalDate)).toISOString() : new Date().toISOString(),
+      };
+    }
+
     return super.execute(action, config, credentials);
   }
+}
+
+/** Plain-text body of a Gmail message payload (falls back to HTML with tags stripped). */
+function messageText(payload) {
+  const decode = (data) => Buffer.from(String(data || ''), 'base64url').toString('utf8');
+  const parts = [];
+  const walk = (p) => {
+    if (!p) return;
+    if (p.body?.data) parts.push({ type: p.mimeType || '', text: decode(p.body.data) });
+    (p.parts || []).forEach(walk);
+  };
+  walk(payload);
+  const plain = parts.find((p) => p.type === 'text/plain');
+  if (plain) return plain.text.trim().slice(0, 20000);
+  const html = parts.find((p) => p.type === 'text/html');
+  if (html) {
+    return html.text
+      .replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ')
+      .replace(/<br\s*\/?>|<\/p>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/[ \t]+/g, ' ')
+      .replace(/\n\s*\n+/g, '\n')
+      .trim()
+      .slice(0, 20000);
+  }
+  return '';
 }
 
 module.exports = { GmailIntegration, buildRawMessage };
