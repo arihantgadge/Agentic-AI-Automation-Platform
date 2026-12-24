@@ -66,10 +66,10 @@
 |---|---|
 | Auth (JWT, bcrypt 12, roles, persisted login) | Done |
 | Workflow CRUD, versions, duplicate, canvas editor | Done |
-| AI generation (OpenRouter → Gemini → rule-based) | Done; real AI keys not yet exercised |
+| AI generation (OpenRouter → Gemini → rule-based) | Done; Gemini is used on the live site, OpenRouter not yet exercised |
 | Five-agent execution engine on LangGraph | Done |
 | Pause / resume / cancel / retry | Done |
-| Gmail, Sheets, Slack, Discord via OAuth | Done; tested against faked APIs only (no real OAuth apps configured) |
+| Gmail, Sheets, Slack, Discord via OAuth | Done; Gmail, Sheets and Slack are used on the live site, Discord tested against a faked API only |
 | BullMQ queue + in-memory fallback | Done; BullMQ path not exercised against a real Redis |
 | Cron schedules | Done (tested on the in-memory scheduler) |
 | Socket.IO live updates + notifications drawer | Done |
@@ -77,7 +77,7 @@
 | Phosphor icons | Done |
 | Settings page | Not built (nav item shows "Soon") |
 | Event triggers (new Gmail email, new Slack message, webhook URL) | Not wired; these triggers only start a run manually |
-| Git repository | Not initialised; nothing committed |
+| Hosting | Live: client on Vercel, API on Render, both deployed from `main` on GitHub |
 
 ---
 
@@ -427,10 +427,11 @@ The system prompt lists the whole catalog (types, required fields, outputs, hand
 - **All of them fail:** the error is `RATE_LIMIT` or `TRANSIENT` if waiting can help, otherwise `API_FAILURE`. Once every model has been asked it carries `retryAfterMs` (at least 30 s, or longer if Google says so).
 
 **Rule-based builder** (`ruleBasedGenerator.js`) detects:
-- **Trigger:** schedule phrases → cron (e.g. "every weekday at 9am" → `0 9 * * 1-5`), webhook, "when a Slack message is posted", "when an email/invoice arrives", else manual.
-- **Steps, ordered by mention:** summarize, classify, extract, generate, sheet append/read, send email, Slack, Discord, HTTP (GET requests moved first as a data source), "wait N seconds".
-- **Values:** emails, `#channels`, URLs, quoted text; each step reads the previous step's output.
-- **Invoice pattern:** new email → extract fields → append to "Invoices" sheet → (summarize) → Slack `#finance`.
+- **Trigger:** schedule phrases → cron (e.g. "every weekday at 9am" → `0 9 * * 1-5`), webhook, "when a Slack message is posted", "when an email/invoice arrives" (with `from:` / `subject:` filters), else manual.
+- **Steps, ordered by mention:** summarize, classify, extract, generate (also translate and rewrite), sheet append/read, send email, Slack, Discord, HTTP, "wait N seconds". Pages and sheets that are read come first, and a result is made before it is delivered ("email me a summary" → summarize → send).
+- **Values:** addresses (never the sender's), `#channels`, URLs, quoted text, the categories and fields the prompt names. Words inside quotes, links, addresses and channel names do not count as commands.
+- **Wiring:** AI steps read the content itself (the email with sender, date and subject; the message; the page), never another AI step's output. Sheets get one column per result. Messages get the summary or written text, with the category; a category on its own is sent with the text it describes. If the prompt does not say what to work on, the field stays empty and the editor marks it "Required".
+- **Invoice pattern:** new email → extract fields → append to sheet → (summarize) → Slack `#finance`, unless another channel or email is named.
 - **Names** describe the flow, e.g. "Schedule: HTTP request → Summarize → Send email".
 
 **Layout** (`graphLayout.js`): longest-path columns left to right (300 px), rows centred (140 px), "true" branches above "false".
@@ -588,11 +589,13 @@ Fixed paths (`dashboard`, `catalog`, `generate`) are registered before `/:id`.
 ### Executions
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/executions` | `?status=&workflowId=&sort=&page=&limit=`; list omits snapshot nodes/edges, nodeStates, input, output |
+| GET | `/executions` | `?status=&workflowId=&sort=&page=&limit=`; list omits snapshot nodes/edges, nodeStates, input, output; `meta.failed` counts the failed runs |
 | GET | `/executions/:id` | full document |
 | GET | `/executions/:id/timeline` | `{ executionId, status, events[] }` ordered by `seq` |
 | POST | `/executions/:id/pause` · `/resume` · `/cancel` | see §12 |
 | POST | `/executions/:id/retry` | 202 new execution |
+| DELETE | `/executions/:id` | a finished run with its logs, agent memory and notifications → `{ deleted }`; 409 while it is still running |
+| DELETE | `/executions?status=FAILED&workflowId=` | all of the user's runs with that finished status (`status` is required) → `{ deleted }` |
 
 ### Integrations
 | Method | Path | Notes |
@@ -628,7 +631,7 @@ Fixed paths (`dashboard`, `catalog`, `generate`) are registered before `/:id`.
 | `/workflows` | Cards with search, status/tag filters, sort, pagination, duplicate/delete; "Generate with AI" and "New workflow" (modal creates a workflow with a manual trigger). |
 | `/workflows/builder` | Prompt box + examples (Ctrl+Enter), canvas preview, "generated by" and fallback notes, execution plan with agent badges, checks; Save opens the editor. |
 | `/workflows/[id]` | Editor: palette (left), canvas (centre), node config or workflow settings (right), toolbar (save with Ctrl+S, duplicate, delete, Run — saves first if needed), bottom run panel with live timeline, controls and status rings on nodes; unsaved-changes guard. |
-| `/executions` | Table with status/workflow filters, sort, pagination, live updates. |
+| `/executions` | Table with status/workflow filters, sort, pagination, live updates. Finished runs can be deleted one by one, or all failed ones at once (both ask first). |
 | `/executions/[id]` | Status, duration, retries, planner confidence, LangGraph flag, error, steps with per-node state, output, live agent timeline, controls. |
 | `/integrations` | A card per provider (status, account, permissions, last error, Connect/Reconnect/Test/Enable/Disconnect, missing env hint), AI provider status, encryption warning; handles `?connected=` / `?error=` once. |
 
@@ -705,9 +708,11 @@ The repository has no committed test suite yet. During the build, these scripted
 | Phase 1 API | register/duplicate/weak password, `/me` with valid/missing/bad token, login rate limit 401×5 → 429, 404 shape |
 | Phase 2 API | create/sanitise, version bump, stale version 409, activation checks, structural errors, duplicate, search/filter, dashboard, ownership |
 | Phase 3 | 9 rule-based prompts, generate endpoint, mocked OpenRouter success / bad type / non-JSON fallback |
+| Rule-based builder | 98 everyday prompts and 12,000 generated wordings, each run through the orchestrator: every AI step gets the real content, every result is delivered, no blank or raw cells |
 | Phase 4 API (24) | AI + logic branching run, Gmail `INTEGRATION_NOT_CONNECTED` escalation without retry, missing fields, SSRF block, pause/resume without repeating steps, cancel, retry, lists, dashboard, notifications |
 | Phase 4 agents (17) | classification table, backoff 1/2/4 s, escalate after 3, transient-then-success, rate-limit exhaustion, output validation |
 | AI fallback (47) | real SDK and orchestrator against a fake Gemini: busy, hanging, rate-limited, missing and misconfigured models, all models down, recovery after an outage, cancel while waiting, invalid key, OpenRouter failing alongside |
+| Run deletion (28) | one run / all failed runs, logs + memory + notifications removed with them, dashboard rate, refused while running, other users' runs untouched |
 | Phase 5 (32) | OAuth URL, callback, encrypted storage, state reuse/tamper/mismatch, cancel, Gmail MIME, token refresh, revoked → expired + notification, Sheets, Slack error mapping, Discord, enable/disable, test, disconnect, no tokens in logs |
 | Phase 6 unit (17) | cron parse/match/timezones, invalid cron/timezone flags, queue retry backoff, scheduler, Redis fallback |
 | Phase 6 live (18) | socket auth, room ownership, one event per log, status stream, live notification, no cross-user leak, cron fire, draft not scheduled, pause removes schedule |
@@ -723,11 +728,12 @@ Before calling any change done: `npx next build` in `client/` must succeed, and 
 
 **Limitations**
 - Planner, validation and recovery are rule based; only generation and AI nodes use a model.
+- The rule-based builder makes straight-line workflows; "if it is urgent, …" becomes a branch only when an AI provider builds the graph.
 - Event triggers (Gmail new email, Slack message, webhook URL) don't fire on their own yet.
 - No loop / switch / filter / code nodes; no sub-workflows.
 - Per-user AI keys are not supported (server keys only).
-- No Settings page, no privacy/terms pages, no committed tests, no git history.
-- BullMQ and real OAuth providers are untested against live services.
+- No Settings page, no privacy/terms pages, no committed tests.
+- BullMQ (real Redis), Discord and OpenRouter are untested against live services.
 - Single-process assumptions in pause/resume coordination (`activeRuns` set).
 
 **Roadmap (suggested order)**
@@ -737,7 +743,7 @@ Before calling any change done: `npx next build` in `client/` must succeed, and 
 4. Real triggers: webhook URLs, Gmail/RSS polling, Slack events, fixed interval.
 5. More actions on existing providers (Gmail reply/label, Sheets update/find, Slack DM/reaction).
 6. New providers (Notion, GitHub, Telegram, Airtable, Calendar, Postgres).
-7. Settings page, committed test suite, CI, `git init`.
+7. Settings page, committed test suite, CI.
 
 ---
 

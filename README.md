@@ -217,7 +217,7 @@ All endpoints are under `/api` and, apart from health, registration, login and t
 |---|---|
 | Auth | `POST /auth/register`, `POST /auth/login`, `GET /auth/me` |
 | Workflows | `GET/POST /workflows`, `GET/PUT/DELETE /workflows/:id`, `POST /workflows/generate`, `POST /workflows/:id/duplicate`, `POST /workflows/:id/execute`, `GET /workflows/catalog`, `GET /workflows/dashboard` |
-| Executions | `GET /executions`, `GET /executions/:id`, `GET /executions/:id/timeline`, `POST /executions/:id/pause`, `/resume`, `/cancel`, `/retry` |
+| Executions | `GET /executions`, `GET /executions/:id`, `GET /executions/:id/timeline`, `POST /executions/:id/pause`, `/resume`, `/cancel`, `/retry`, `DELETE /executions/:id`, `DELETE /executions?status=` |
 | Integrations | `GET /integrations`, `GET /integrations/status`, `GET /integrations/oauth/:provider/start`, `POST /integrations/:provider/test`, `DELETE /integrations/:provider` |
 | Notifications | `GET /notifications`, `PATCH /notifications/:id/read`, `PATCH /notifications/read-all` |
 | Health | `GET /health` |
@@ -236,13 +236,13 @@ Responses use one shape: `{ "success": true, "data": … }` or `{ "success": fal
 
 ## Status and limitations
 
-All core features are built and checked locally, including automated checks of the agent pipeline, run controls and integrations against simulated provider APIs.
+All core features are built and checked locally, including automated checks of the agent pipeline, run controls and integrations against simulated provider APIs. The live deployment runs on MongoDB Atlas with Gemini, Gmail, Google Sheets and Slack connected.
 
 Not yet tested against live services:
 
-- real Google, Slack and Discord OAuth apps
+- Discord
 - a real Redis instance
-- real OpenRouter or Gemini keys
+- OpenRouter
 
 Other current limitations:
 
