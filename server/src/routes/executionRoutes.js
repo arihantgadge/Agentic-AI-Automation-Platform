@@ -3,7 +3,7 @@ const { param, query } = require('express-validator');
 const executionController = require('../controllers/executionController');
 const { requireAuth } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
-const { STATUSES } = require('../models/Execution');
+const { STATUSES, TERMINAL } = require('../models/Execution');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -22,7 +22,18 @@ router.get(
   validate,
   executionController.list
 );
+// `status` is required, so a bare DELETE can never wipe the whole history.
+router.delete(
+  '/',
+  [
+    query('status').isIn(TERMINAL).withMessage(`status must be one of ${TERMINAL.join(', ')}`),
+    query('workflowId').optional().isMongoId().withMessage('Invalid workflow id'),
+  ],
+  validate,
+  executionController.removeMany
+);
 router.get('/:id', idParam, executionController.get);
+router.delete('/:id', idParam, executionController.remove);
 router.get('/:id/timeline', idParam, executionController.timeline);
 router.post('/:id/pause', idParam, executionController.pause);
 router.post('/:id/resume', idParam, executionController.resume);

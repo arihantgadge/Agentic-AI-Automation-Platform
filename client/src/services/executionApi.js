@@ -10,6 +10,9 @@ export const executionApi = {
   resume: (id) => api.post(`/executions/${id}/resume`).then((r) => r.data.data),
   cancel: (id) => api.post(`/executions/${id}/cancel`).then((r) => r.data.data),
   retry: (id) => api.post(`/executions/${id}/retry`).then((r) => r.data.data),
+  remove: (id) => api.delete(`/executions/${id}`).then((r) => r.data.data),
+  /** Deletes every run with a finished status. -> { deleted } */
+  removeAll: ({ status, workflowId }) => api.delete('/executions', { params: { status, workflowId } }).then((r) => r.data.data),
 };
 
 export const TERMINAL_STATUSES = ['COMPLETED', 'FAILED', 'CANCELLED'];

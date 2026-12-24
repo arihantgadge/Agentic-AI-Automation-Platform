@@ -47,4 +47,8 @@ async function timeline(executionId) {
   return logs.map((l) => l.toJSON());
 }
 
-module.exports = { record, timeline };
+function removeFor(executionIds) {
+  return ExecutionLog.deleteMany({ execution: { $in: executionIds } });
+}
+
+module.exports = { record, timeline, removeFor };

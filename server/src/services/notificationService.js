@@ -52,4 +52,9 @@ async function markAllRead(user) {
   return { updated: res.modifiedCount };
 }
 
-module.exports = { create, list, markRead, markAllRead };
+/** Notifications about deleted runs would only lead to a missing page. */
+function removeFor(executionIds) {
+  return Notification.deleteMany({ execution: { $in: executionIds } });
+}
+
+module.exports = { create, list, markRead, markAllRead, removeFor };

@@ -29,4 +29,12 @@ async function retry(req, res) {
   res.status(202).json({ success: true, data: await executionService.retryExecution(req.user, req.params.id) });
 }
 
-module.exports = { list, get, timeline, pause, resume, cancel, retry };
+async function remove(req, res) {
+  res.json({ success: true, data: await executionService.deleteExecution(req.user, req.params.id) });
+}
+
+async function removeMany(req, res) {
+  res.json({ success: true, data: await executionService.deleteExecutions(req.user, req.query) });
+}
+
+module.exports = { list, get, timeline, pause, resume, cancel, retry, remove, removeMany };

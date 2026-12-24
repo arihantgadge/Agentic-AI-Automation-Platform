@@ -1,6 +1,6 @@
 /**
  * Execution lifecycle (spec.md §4.6, §9): create -> queue -> orchestrate -> finalize,
- * plus pause / resume / cancel / retry. All Mongo access for executions lives here.
+ * plus pause / resume / cancel / retry / delete. All Mongo access for executions lives here.
  *
  * Status writes from a running worker are conditional ("only if still RUNNING/RETRYING"),
  * so a pause or cancel made through the API is never overwritten by the worker.
@@ -122,9 +122,10 @@ async function listExecutions(user, query = {}) {
   if (query.workflowId && mongoose.isValidObjectId(query.workflowId)) filter.workflow = query.workflowId;
   const sort = SORTS[query.sort] || SORTS['-createdAt'];
 
-  const [items, total, workflows] = await Promise.all([
+  const [items, total, failed, workflows] = await Promise.all([
     Execution.find(filter).sort(sort).skip((page - 1) * limit).limit(limit).select(LIST_FIELDS),
     Execution.countDocuments(filter),
+    Execution.countDocuments({ ...filter, status: 'FAILED' }),
     Execution.aggregate([
       { $match: { owner: new mongoose.Types.ObjectId(user.id) } },
       { $group: { _id: '$workflow', name: { $last: '$workflowName' } } },
@@ -139,6 +140,7 @@ async function listExecutions(user, query = {}) {
       limit,
       total,
       totalPages: Math.max(1, Math.ceil(total / limit)),
+      failed, // whatever the status filter, so the page can offer to delete them
       workflows: workflows.filter((w) => w._id).map((w) => ({ id: String(w._id), name: w.name })),
     },
   };
@@ -205,6 +207,35 @@ async function retryExecution(user, id) {
   broadcastStatus(execution);
   await enqueueExecution({ executionId: execution.id });
   return execution.toJSON();
+}
+
+// ---------------------------------------------------------------- delete
+/** Deletes finished runs with everything written about them. The runs go last, so a failure part-way can be repeated. */
+async function removeRuns(ids) {
+  await Promise.all([
+    executionLogService.removeFor(ids),
+    notificationService.removeFor(ids),
+    AgentMemory.deleteMany({ execution: { $in: ids } }),
+  ]);
+  await Execution.deleteMany({ _id: { $in: ids } });
+  return { deleted: ids.length };
+}
+
+async function deleteExecution(user, id) {
+  const execution = await findOwned(user, id);
+  // A cancelled run can still be finishing its last step.
+  if (!TERMINAL.includes(execution.status) || activeRuns.has(execution.id)) {
+    throw new AppError('CONFLICT', 'This run is still in progress. Cancel it and wait for it to stop first.');
+  }
+  return removeRuns([execution._id]);
+}
+
+/** Deletes all of the user's runs with one finished status, optionally of one workflow. */
+async function deleteExecutions(user, { status, workflowId }) {
+  const filter = { owner: user.id, status };
+  if (workflowId) filter.workflow = workflowId;
+  const runs = await Execution.find(filter).select('_id');
+  return removeRuns(runs.filter((r) => !activeRuns.has(r.id)).map((r) => r._id));
 }
 
 // ---------------------------------------------------------------- worker
@@ -382,6 +413,8 @@ module.exports = {
   resumeExecution,
   cancelExecution,
   retryExecution,
+  deleteExecution,
+  deleteExecutions,
   processExecution,
   recoverInterrupted,
   getStats,
