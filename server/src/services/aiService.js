@@ -286,6 +286,8 @@ Rules:
 - Fill every required config field. Use concrete values from the request (email addresses, #channels, URLs, quoted text).
   If a value cannot be known (e.g. a spreadsheet ID or Discord channel ID), use an empty string.
 - Pass data between nodes with templates: {{nodeId.output.field}} using the outputs listed above.
+- ai.summarize, ai.classify and ai.extractFields read the original content, e.g. {{trigger.output.body}}, not another AI node's output, unless the request asks for that.
+- Give each extracted field its own sheet column, and never deliver a category without the text it describes.
 - json fields are JSON strings, e.g. "[\\"{{n1.output.fields.amount}}\\"]".
 - For logic.condition, edges leaving it must set sourceHandle to "true" or "false".
 - Prefer the fewest nodes that fully satisfy the request.
