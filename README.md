@@ -146,7 +146,7 @@ In production (`NODE_ENV=production`) the API requires `MONGO_URI` and `JWT_SECR
 | `MONGO_URI` | no | MongoDB connection string; empty uses the in-memory database |
 | `REDIS_URL` | no | Redis URL for BullMQ; empty uses the in-memory queue |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | no | OpenRouter access (model defaults to `openrouter/auto`) |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | no | Google Gemini access (model defaults to `gemini-flash-latest`) |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | no | Google Gemini access. Uses the newest Flash model your key can call and switches to Flash-Lite or another Flash model when it is busy; set `GEMINI_MODEL` to try a specific model first |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | for Gmail and Sheets | Google OAuth app |
 | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_REDIRECT_URI` | for Slack | Slack OAuth app |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `DISCORD_REDIRECT_URI`, `DISCORD_BOT_TOKEN` | for Discord | Discord OAuth app and bot |

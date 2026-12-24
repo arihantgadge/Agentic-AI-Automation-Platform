@@ -234,7 +234,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"   # CRE
 | `JWT_EXPIRES_IN` | no | `7d` |
 | `CREDENTIAL_ENCRYPTION_KEY` | for integrations | 64 hex chars (32 bytes). OAuth connect is refused without it |
 | `OPENROUTER_API_KEY` / `OPENROUTER_MODEL` | no | Model default `openrouter/auto` |
-| `GEMINI_API_KEY` / `GEMINI_MODEL` | no | Model default `gemini-flash-latest` |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | no | `GEMINI_MODEL` is tried first when set; otherwise the newest stable Flash model the key can use (see §11) |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_REDIRECT_URI` | for Gmail + Sheets | Redirect: `…/api/integrations/oauth/google/callback` |
 | `SLACK_CLIENT_ID` / `SLACK_CLIENT_SECRET` / `SLACK_REDIRECT_URI` | for Slack | Redirect: `…/api/integrations/oauth/slack/callback` |
 | `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` / `DISCORD_REDIRECT_URI` / `DISCORD_BOT_TOKEN` | for Discord | Redirect: `…/api/integrations/oauth/discord/callback` |
@@ -416,10 +416,15 @@ Field types: `text | textarea | email | number | select | boolean | json | cron`
 
 **Provider order:**
 1. **OpenRouter** (if `OPENROUTER_API_KEY`), `response_format: json_object`, 45 s timeout.
-2. **Gemini** via `@google/genai` (if `GEMINI_API_KEY`), `responseMimeType: application/json`.
+2. **Gemini** via `@google/genai` on API version `v1beta` (if `GEMINI_API_KEY`), `responseMimeType: application/json`, 45 s timeout per model, 75 s in total.
 3. **Rule-based builder** — always succeeds, no network.
 
 The system prompt lists the whole catalog (types, required fields, outputs, handles) and the rules (one trigger with id `trigger`, others `n1…`, fill required fields, use templates, condition edges use `sourceHandle: true|false`). The response is parsed (code fences stripped), node types checked, config values coerced to field types (arrays for json fields become JSON strings), laid out, sanitised and validated. Any structural problem, unknown type, cycle or disconnected node falls through to the next provider; each attempt is reported (`{ provider, ok, error?, ms }`).
+
+**When a Gemini model fails** (`callGemini` in `aiService.js`, shared with the AI nodes), the next one is asked straight away:
+- **Order:** `GEMINI_MODEL` if set → newest full-size Flash → every Flash-Lite, newest first → older full-size Flash → previews. The list comes from Google's ListModels (re-read every 6 h; a built-in list is used if that fails). Lite comes second because it has its own capacity, while Google serves several full-size names from one model, so "the next newest" is often the same overloaded model.
+- **Resting:** a model that fails is tried last for 5 minutes (6 hours if it does not exist for the key), so later steps and retries start with a different one.
+- **All of them fail:** the error is `RATE_LIMIT` or `TRANSIENT` if waiting can help, otherwise `API_FAILURE`. Once every model has been asked it carries `retryAfterMs` (at least 30 s, or longer if Google says so).
 
 **Rule-based builder** (`ruleBasedGenerator.js`) detects:
 - **Trigger:** schedule phrases → cron (e.g. "every weekday at 9am" → `0 9 * * 1-5`), webhook, "when a Slack message is posted", "when an email/invoice arrives", else manual.
@@ -462,6 +467,8 @@ The system prompt lists the whole catalog (types, required fields, outputs, hand
 
 Any error whose code or message contains `INTEGRATION_NOT_CONNECTED`, `MISSING_CREDENTIAL`, `PERMISSION_DENIED`, `SERVICE_DISABLED` or `accessNotConfigured` **escalates immediately, never retries**. After 3 retries a step escalates. While waiting the run is `RETRYING`.
 
+An error may carry `retryAfterMs`, the shortest wait that can help. It replaces the 1 s / 2 s base and still doubles each time, up to 2 minutes: when every Gemini model is overloaded the waits are 30 s, 60 s, 120 s.
+
 ### Orchestrator
 - Phases: `planPhase` then repeated `stepPhase` until an outcome.
 - When `@langchain/langgraph` is installed (it is), the phases run as a LangGraph `StateGraph` (`planner → step ↺ → END`); otherwise as a plain loop. Every run records `langGraph`.
@@ -471,7 +478,7 @@ Any error whose code or message contains `INTEGRATION_NOT_CONNECTED`, `MISSING_C
 - **Server restart:** runs that were mid-step become `FAILED` with `INTERRUPTED` (re-running could repeat side effects such as sending an email twice); `PENDING` runs are kept when the queue is BullMQ.
 
 ### AI nodes
-`aiService.runTask(nodeType, config)` uses the provider chain with task-specific prompts (summarize to N words, classify into given categories returning JSON, extract given fields as JSON). With **no** provider configured, a deterministic **offline stand-in** runs instead (word-limited summary, keyword classification, regex extraction for amounts/emails/dates/vendors, `[offline] …` text) and marks outputs `_provider: 'offline'`.
+`aiService.runTask(nodeType, config)` uses the provider chain with task-specific prompts (summarize to N words, classify into given categories returning JSON, extract given fields as JSON). With **no** provider configured, a deterministic **offline stand-in** runs instead (word-limited summary, keyword classification, regex extraction for amounts/emails/dates/vendors, `[offline] …` text) and marks outputs `_provider: 'offline'`. Real answers carry `_provider` and `_model`; both also appear in the step's timeline details.
 
 ### Controls
 | Action | Allowed from | Result |
@@ -700,6 +707,7 @@ The repository has no committed test suite yet. During the build, these scripted
 | Phase 3 | 9 rule-based prompts, generate endpoint, mocked OpenRouter success / bad type / non-JSON fallback |
 | Phase 4 API (24) | AI + logic branching run, Gmail `INTEGRATION_NOT_CONNECTED` escalation without retry, missing fields, SSRF block, pause/resume without repeating steps, cancel, retry, lists, dashboard, notifications |
 | Phase 4 agents (17) | classification table, backoff 1/2/4 s, escalate after 3, transient-then-success, rate-limit exhaustion, output validation |
+| AI fallback (47) | real SDK and orchestrator against a fake Gemini: busy, hanging, rate-limited, missing and misconfigured models, all models down, recovery after an outage, cancel while waiting, invalid key, OpenRouter failing alongside |
 | Phase 5 (32) | OAuth URL, callback, encrypted storage, state reuse/tamper/mismatch, cancel, Gmail MIME, token refresh, revoked → expired + notification, Sheets, Slack error mapping, Discord, enable/disable, test, disconnect, no tokens in logs |
 | Phase 6 unit (17) | cron parse/match/timezones, invalid cron/timezone flags, queue retry backoff, scheduler, Redis fallback |
 | Phase 6 live (18) | socket auth, room ownership, one event per log, status stream, live notification, no cross-user leak, cron fire, draft not scheduled, pause removes schedule |

@@ -202,7 +202,7 @@ async function run({ snapshot, input = {}, resumeStates = null, deps }) {
           level: 'success',
           nodeId,
           message: `Finished "${label}" in ${durationMs} ms`,
-          metadata: { durationMs, output: summarize(output), provider: output?._provider },
+          metadata: { durationMs, output: summarize(output), provider: output?._provider, model: output?._model },
         });
         run.cursor += 1;
         return null;

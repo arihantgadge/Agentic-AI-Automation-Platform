@@ -5,6 +5,7 @@
 
 const MAX_RETRIES = 3;
 const BASE_DELAY_MS = 1000;
+const MAX_DELAY_MS = 120000;
 
 /** Any of these in the error code or message means retrying cannot help. */
 const ESCALATE_MARKERS = [
@@ -37,7 +38,7 @@ function classify(error) {
 }
 
 /**
- * @param error the thrown error
+ * @param error the thrown error; `error.retryAfterMs` (optional) is the shortest wait that can help, and replaces the 1 s base
  * @param attempt how many times the step has already been retried (0 on first failure)
  * @returns {{ classification, decision: 'retry_with_backoff'|'escalate', attempt, nextDelayMs, reason }}
  */
@@ -55,7 +56,8 @@ function decide(error, attempt = 0) {
 
   // RATE_LIMIT and TRANSIENT are worth retrying.
   if (attempt >= MAX_RETRIES) return escalate(`Still failing after ${MAX_RETRIES} retries`);
-  const nextDelayMs = BASE_DELAY_MS * 2 ** attempt * (classification === 'RATE_LIMIT' ? 2 : 1);
+  const baseMs = Math.max(BASE_DELAY_MS * (classification === 'RATE_LIMIT' ? 2 : 1), Number(error?.retryAfterMs) || 0);
+  const nextDelayMs = Math.min(baseMs * 2 ** attempt, MAX_DELAY_MS);
   return {
     classification,
     decision: 'retry_with_backoff',

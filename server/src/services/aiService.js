@@ -12,18 +12,35 @@ const { sanitizeGraph } = require('./workflowService');
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_OPENROUTER_MODEL = 'openrouter/auto';
-const DEFAULT_GEMINI_MODEL = 'gemini-flash-latest';
 const TIMEOUT_MS = 45000;
 
+/** Used only when Google's model list cannot be read. */
+const FALLBACK_GEMINI_MODELS = ['gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.6-flash'];
+const MODEL_LIST_TTL_MS = 6 * 60 * 60 * 1000;
+/** Longest one Gemini call may spend across all models. Pause and cancel are only noticed in between. */
+const GEMINI_BUDGET_MS = 75000;
+const MIN_CALL_MS = 5000;
+/** A model that failed is tried last for this long. */
+const REST_MS = 5 * 60 * 1000;
+/** Shortest useful wait once every model has refused: demand spikes last minutes, not seconds. */
+const ALL_BUSY_WAIT_MS = 30000;
+
+/** `status` is the HTTP status, or 0 when no answer came back (network error or timeout). */
 class ProviderError extends Error {
-  constructor(provider, message) {
+  constructor(provider, message, { status = 0, retryAfterMs = 0 } = {}) {
     super(message);
     this.provider = provider;
+    this.status = status;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
+const isRateLimited = (err) => err.status === 429;
+/** Overload, rate limits, timeouts and network errors pass with time; other errors do not. */
+const isTemporary = (err) => !err.status || err.status === 408 || err.status === 429 || err.status >= 500;
+
 // ---------------------------------------------------------------------------
-// Providers
+// Providers: each call resolves to { text, model } or throws a ProviderError
 // ---------------------------------------------------------------------------
 
 async function callOpenRouter({ system, prompt, json, temperature = 0.2 }) {
@@ -51,11 +68,11 @@ async function callOpenRouter({ system, prompt, json, temperature = 0.2 }) {
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new ProviderError('openrouter', `HTTP ${res.status}: ${body?.error?.message || res.statusText}`);
+      throw new ProviderError('openrouter', `HTTP ${res.status}: ${body?.error?.message || res.statusText}`, { status: res.status });
     }
     const text = body?.choices?.[0]?.message?.content;
-    if (!text) throw new ProviderError('openrouter', 'Empty response');
-    return text;
+    if (!text) throw new ProviderError('openrouter', 'Empty response', { status: res.status });
+    return { text, model: body.model };
   } catch (err) {
     if (err.name === 'AbortError') throw new ProviderError('openrouter', `Timed out after ${TIMEOUT_MS / 1000}s`);
     if (err instanceof ProviderError) throw err;
@@ -69,104 +86,102 @@ let geminiClient = null;
 function getGemini() {
   if (!geminiClient) {
     const { GoogleGenAI } = require('@google/genai');
-    geminiClient = new GoogleGenAI({ apiKey: env.gemini.apiKey });
+    // SDK 3.x defaults to "v1", which answers 404 for aliases such as gemini-flash-latest.
+    geminiClient = new GoogleGenAI({ apiKey: env.gemini.apiKey, apiVersion: 'v1beta' });
   }
   return geminiClient;
 }
 
-/** Model that last worked; reused so a working model is tried first. */
-let resolvedGeminiModel = null;
-/** Ranked models from ListModels, cached for the life of the process. */
-let discoveredGeminiModels = null;
-const MAX_GEMINI_MODELS_PER_CALL = 3;
-
-function isModelNotFound(err) {
-  const text = `${err?.status || ''} ${err?.message || ''}`;
-  return /\b404\b|NOT_FOUND|is not found|not supported for generateContent/i.test(text);
-}
-
-/** Temporary overload: worth trying another model now and retrying later. */
-function isOverloaded(err) {
-  const text = `${err?.status || ''} ${err?.message || ''}`;
-  return /\b(500|502|503|504)\b|UNAVAILABLE|overloaded|high demand|timed out/i.test(text) || /"INTERNAL"/.test(text);
-}
-
-/** Rate limit or quota: another model may still have quota left. */
-function isRateLimited(err) {
-  const text = `${err?.status || ''} ${err?.message || ''}`;
-  return /\b429\b|RESOURCE_EXHAUSTED|rate.?limit|quota/i.test(text);
-}
-
 /**
- * Ranks the stable "flash" text models this API key can call, using the ListModels API:
- * newest version first, full models before "lite". Model aliases come and go and single
- * models get overloaded, so this keeps AI steps working without a code change.
+ * Orders the Flash text models: newest full-size model, then the Flash-Lite models, then older
+ * full-size models, then previews. Lite comes second because it has its own capacity, while Google
+ * serves several full-size names from one model (3.7 is routed to 3.8), so "the next newest" is
+ * often the same overloaded model again.
  */
-async function discoverGeminiModels() {
-  if (discoveredGeminiModels) return discoveredGeminiModels;
-  const names = [];
-  const pager = await getGemini().models.list({ config: { pageSize: 100 } });
-  for await (const m of pager) {
-    const actions = m.supportedActions || m.supportedGenerationMethods || [];
-    if (actions.length && !actions.includes('generateContent')) continue;
-    names.push(String(m.name || '').replace(/^models\//, ''));
-  }
-  const usable = names.filter(
-    (n) => /^gemini-[\d.]+-flash/.test(n) && !/preview|exp|image|tts|audio|live|thinking|embedding/i.test(n)
-  );
-  const version = (n) => (n.match(/^gemini-([\d.]+)/)?.[1] || '0').split('.').map(Number);
+function rankGeminiModels(names) {
+  const version = (n) => n.match(/^gemini-([\d.]+)/)[1].split('.').map(Number);
+  const newestFirst = (a, b) => {
+    const [[majorA, minorA = 0], [majorB, minorB = 0]] = [version(a), version(b)];
+    return majorB - majorA || minorB - minorA || a.length - b.length; // plain names before dated variants
+  };
   const isLite = (n) => /lite/i.test(n);
-  usable.sort((a, b) => {
-    if (isLite(a) !== isLite(b)) return isLite(a) ? 1 : -1;
-    const [va, vb] = [version(a), version(b)];
-    for (let i = 0; i < Math.max(va.length, vb.length); i += 1) {
-      if ((vb[i] || 0) !== (va[i] || 0)) return (vb[i] || 0) - (va[i] || 0);
-    }
-    return a.length - b.length; // prefer the plain name over dated variants
-  });
-  discoveredGeminiModels = usable;
-  return usable;
+  const isPreview = (n) => /preview/i.test(n);
+  const flash = names
+    .filter((n) => /^gemini-[\d.]+-flash/.test(n) && !/exp|image|tts|audio|live|thinking|embedding/i.test(n))
+    .sort(newestFirst);
+  const stable = flash.filter((n) => !isPreview(n));
+  const full = stable.filter((n) => !isLite(n));
+  return [...full.slice(0, 1), ...stable.filter(isLite), ...full.slice(1), ...flash.filter(isPreview)];
 }
 
+let geminiModelList = FALLBACK_GEMINI_MODELS;
+let nextListAt = 0;
+
+/** Models to try, best first: GEMINI_MODEL if set, then what this key can use (re-read every few hours). */
+async function geminiModels() {
+  if (Date.now() >= nextListAt) {
+    nextListAt = Date.now() + 60000; // if this read fails, keep the current list and try again in a minute
+    try {
+      const names = [];
+      const pager = await getGemini().models.list({ config: { pageSize: 100, httpOptions: { timeout: 10000 } } });
+      for await (const m of pager) {
+        const actions = m.supportedActions || [];
+        if (!actions.length || actions.includes('generateContent')) names.push(String(m.name || '').replace(/^models\//, ''));
+      }
+      const ranked = rankGeminiModels(names);
+      if (ranked.length) geminiModelList = ranked;
+      nextListAt = Date.now() + MODEL_LIST_TTL_MS;
+    } catch (err) {
+      logger.warn(`Could not list Gemini models: ${toGeminiError(err).message}`);
+    }
+  }
+  const chosen = env.gemini.model;
+  return chosen ? [chosen, ...geminiModelList.filter((m) => m !== chosen)] : geminiModelList;
+}
+
+/** Models that failed recently: name -> time until which they are tried last. */
+const resting = new Map();
+
 /**
- * Tries the preferred model, then (on "not found", overload or rate limit) up to two other
- * available models. The last error is rethrown so recovery can classify and retry it.
+ * Asks one model after another until one answers. Models that failed recently go to the back of the
+ * queue, so the next step or retry carries on with models that have not just failed.
  */
 async function callGemini(opts) {
-  const preferred = resolvedGeminiModel || env.gemini.model || DEFAULT_GEMINI_MODEL;
-  const tried = [];
-  let lastErr;
-  let candidates = [preferred];
-  for (let i = 0; i < candidates.length && tried.length < MAX_GEMINI_MODELS_PER_CALL; i += 1) {
-    const model = candidates[i];
-    tried.push(model);
+  const startedAt = Date.now();
+  const restLeft = (model) => Math.max(0, (resting.get(model) || 0) - startedAt);
+  const queue = [...(await geminiModels())].sort((a, b) => restLeft(a) - restLeft(b));
+  const failures = [];
+  for (const model of queue) {
+    const timeLeft = startedAt + GEMINI_BUDGET_MS - Date.now();
+    if (timeLeft < MIN_CALL_MS) break;
     try {
-      const text = await callGeminiModel(model, opts);
-      if (model !== resolvedGeminiModel && model !== preferred) {
-        logger.warn(`Gemini model "${preferred}" failed; used "${model}" (set GEMINI_MODEL to choose one)`);
-      }
-      resolvedGeminiModel = model;
-      return text;
+      const text = await callGeminiModel(model, opts, Math.min(TIMEOUT_MS, timeLeft));
+      resting.delete(model);
+      if (failures.length) logger.warn(`Gemini: used ${model} (failed first: ${listFailures(failures)})`);
+      return { text, model };
     } catch (err) {
-      lastErr = err;
-      const switchable = isModelNotFound(err) || isOverloaded(err) || isRateLimited(err);
-      if (!switchable) throw err;
-      if (isModelNotFound(err) && model === resolvedGeminiModel) resolvedGeminiModel = null;
-      if (candidates.length === 1) {
-        try {
-          candidates = [preferred, ...(await discoverGeminiModels()).filter((m) => m !== preferred)];
-        } catch (listErr) {
-          logger.warn('Gemini model discovery failed', { error: listErr.message });
-        }
-      }
+      failures.push({ model, err });
+      resting.set(model, Date.now() + (err.status === 404 ? MODEL_LIST_TTL_MS : REST_MS));
     }
   }
-  throw lastErr;
+
+  const temporary = failures.map((f) => f.err).filter(isTemporary);
+  const main = temporary[0] || failures[0].err;
+  let { status } = main;
+  let retryAfterMs = 0;
+  if (temporary.length) {
+    status = temporary.every(isRateLimited) ? 429 : 503;
+    // Only wait once every model has been asked, and then at least as long as Google says.
+    if (failures.length === queue.length) retryAfterMs = Math.max(ALL_BUSY_WAIT_MS, Math.min(...temporary.map((e) => e.retryAfterMs)));
+  }
+  throw new ProviderError('gemini', `${main.message} (tried ${listFailures(failures)})`, { status, retryAfterMs });
 }
 
-async function callGeminiModel(model, { system, prompt, json, temperature = 0.2 }) {
+const listFailures = (failures) => failures.map((f) => `${f.model}: ${f.err.status || 'no answer'}`).join(', ');
+
+async function callGeminiModel(model, { system, prompt, json, temperature = 0.2 }, timeoutMs) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await getGemini().models.generateContent({
       model,
@@ -178,16 +193,30 @@ async function callGeminiModel(model, { system, prompt, json, temperature = 0.2 
         ...(json ? { responseMimeType: 'application/json' } : {}),
       },
     });
-    const text = response.text;
-    if (!text) throw new ProviderError('gemini', 'Empty response');
-    return text;
+    if (!response.text) throw new ProviderError('gemini', 'Empty response', { status: 200 });
+    return response.text;
   } catch (err) {
-    if (err.name === 'AbortError') throw new ProviderError('gemini', `Timed out after ${TIMEOUT_MS / 1000}s`);
-    if (err instanceof ProviderError) throw err;
-    throw new ProviderError('gemini', err.message?.slice(0, 300) || 'Request failed');
+    if (err.name === 'AbortError') throw new ProviderError('gemini', `Timed out after ${Math.round(timeoutMs / 1000)}s`);
+    throw toGeminiError(err);
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** The SDK puts Google's whole JSON error in `message`: keep the readable part and any "retry in N s" hint. */
+function toGeminiError(err) {
+  if (err instanceof ProviderError) return err;
+  let body = {};
+  try {
+    body = JSON.parse(err.message).error || {};
+  } catch {
+    /* not JSON: a network error */
+  }
+  const retryInfo = Array.isArray(body.details) && body.details.find((d) => /RetryInfo$/.test(d?.['@type']));
+  return new ProviderError('gemini', String(body.message || err.message || 'Request failed').slice(0, 300), {
+    status: err.status || 0,
+    retryAfterMs: Math.ceil(parseFloat(retryInfo?.retryDelay) || 0) * 1000,
+  });
 }
 
 /** Configured LLM providers in priority order. */
@@ -200,7 +229,7 @@ function availableProviders() {
 
 /**
  * Generic completion used by AI nodes (Phase 4). Tries each provider in order.
- * @returns {{ text, provider }}
+ * @returns {{ text, provider, model }}
  */
 async function complete({ system, prompt, json = false, temperature }) {
   const providers = availableProviders();
@@ -210,21 +239,23 @@ async function complete({ system, prompt, json = false, temperature }) {
     throw err;
   }
   const failures = [];
-  const errors = [];
   for (const p of providers) {
     try {
-      const text = await p.call({ system, prompt, json, temperature });
-      return { text, provider: p.name };
+      const { text, model } = await p.call({ system, prompt, json, temperature });
+      return { text, provider: p.name, model };
     } catch (err) {
-      errors.push(err);
-      failures.push(`${p.name}: ${err.message}`);
+      failures.push(err);
     }
   }
-  const err = new Error(`All AI providers failed: ${failures.join('; ')}`);
-  // Overload and rate limits pass with time, so let the recovery agent retry them with backoff.
-  if (errors.some(isRateLimited)) err.code = 'RATE_LIMIT';
-  else if (errors.every((e) => isOverloaded(e) || isRateLimited(e))) err.code = 'TRANSIENT';
-  else err.code = 'API_FAILURE';
+  const err = new Error(`All AI providers failed: ${failures.map((f) => `${f.provider}: ${f.message}`).join('; ')}`);
+  // If any provider may recover, let the recovery agent wait as long as it needs and retry.
+  const temporary = failures.filter(isTemporary);
+  if (temporary.length === 0) {
+    err.code = 'API_FAILURE';
+  } else {
+    err.code = temporary.every(isRateLimited) ? 'RATE_LIMIT' : 'TRANSIENT';
+    err.retryAfterMs = Math.max(...temporary.map((f) => f.retryAfterMs));
+  }
   throw err;
 }
 
@@ -264,10 +295,12 @@ Respond with ONLY a JSON object of this shape:
  "nodes": [{"id": string, "nodeType": string, "label": string, "config": object}],
  "edges": [{"source": string, "target": string, "sourceHandle": "true" | "false" | null}]}`;
 
+/** Reads the one JSON object a reply should contain; some models wrap it in a list or in prose. */
 function extractJson(text) {
   const trimmed = String(text).trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
   try {
-    return JSON.parse(trimmed);
+    const value = JSON.parse(trimmed);
+    return Array.isArray(value) && value.length === 1 ? value[0] : value;
   } catch {
     const start = trimmed.indexOf('{');
     const end = trimmed.lastIndexOf('}');
@@ -355,7 +388,7 @@ async function generateWorkflow(prompt) {
   for (const provider of availableProviders()) {
     const started = Date.now();
     try {
-      const text = await provider.call({ system: SYSTEM_PROMPT, prompt, json: true });
+      const { text } = await provider.call({ system: SYSTEM_PROMPT, prompt, json: true });
       const workflow = finalize(normalizeLlmWorkflow(extractJson(text)));
       attempts.push({ provider: provider.name, ok: true, ms: Date.now() - started });
       return { workflow: { ...workflow, sourcePrompt: prompt }, generatedBy: provider.name, attempts };
@@ -463,9 +496,9 @@ async function runTask(nodeType, config) {
     return { ...offline[nodeType](config), _provider: 'offline' };
   }
   const spec = task(config);
-  const { text, provider } = await complete(spec);
+  const { text, provider, model } = await complete(spec);
   try {
-    return { ...spec.parse(text), _provider: provider };
+    return { ...spec.parse(text), _provider: provider, _model: model };
   } catch (e) {
     const err = new Error(`${provider} returned an unreadable response: ${e.message}`);
     err.code = 'API_FAILURE';
