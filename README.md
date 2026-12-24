@@ -2,6 +2,8 @@
 
 **AI workflow automation that recovers on its own.**
 
+[![Tests](https://github.com/arihantgadge/Agentic-AI-Automation-Platform/actions/workflows/tests.yml/badge.svg)](https://github.com/arihantgadge/Agentic-AI-Automation-Platform/actions/workflows/tests.yml)
+
 Describe an automation in plain English. Agentflow turns it into an editable workflow across Gmail, Google Sheets, Slack and Discord, then runs every step through a chain of agents that plan, validate, execute, recover and report, with each step streamed live to your browser.
 
 <!-- To show a screenshot, save one as docs/screenshot.png and remove the comment markers around the next line. -->
@@ -15,6 +17,7 @@ Describe an automation in plain English. Agentflow turns it into an editable wor
 - [How a run works](#how-a-run-works)
 - [Tech stack](#tech-stack)
 - [Getting started](#getting-started)
+- [Tests](#tests)
 - [Deployment](#deployment)
 - [Configuration](#configuration)
 - [Project structure](#project-structure)
@@ -126,6 +129,23 @@ With nothing else configured, Agentflow runs on:
 
 Setting `MONGO_URI`, `REDIS_URL`, `OPENROUTER_API_KEY` or `GEMINI_API_KEY` switches each part to the real service. In-memory data is cleared whenever the API restarts.
 
+## Tests
+
+```bash
+npm --prefix server test
+```
+
+The tests take about 10 seconds and need no keys or accounts: Gmail, Google Sheets, Slack and Gemini are replaced by pretend versions, and the database is a throwaway one in memory. GitHub runs them after every push.
+
+| File in `server/tests` | What it checks |
+|---|---|
+| `planner.test.js` | The order of the steps, loops, the confidence score |
+| `recovery.test.js` | Which errors are retried and after how long, and which ones stop the run |
+| `run.test.js` | Whole runs: retries, branches, pause and resume, cancel, hidden secrets |
+| `aiFallback.test.js` | Google's real SDK against a pretend Gemini that is busy, refuses the key or gives bad answers |
+| `builder.test.js` | 98 everyday requests and 1,000 generated wordings: each one is built, run and checked |
+| `api.test.js` | The real API: signing in, one sentence to a finished run, privacy between users, deleting runs |
+
 ## Deployment
 
 The frontend deploys to **Vercel**, the API to **Render** (using the included [`render.yaml`](render.yaml) Blueprint), and the database to **MongoDB Atlas**, all on free tiers. Follow the step-by-step guide in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
@@ -178,6 +198,7 @@ In production (`NODE_ENV=production`) the API requires `MONGO_URI` and `JWT_SECR
 │       ├── hooks/          socket, live execution stream, scroll reveal, unsaved changes guard
 │       └── services/       API and Socket.IO clients
 ├── server/                 Express API
+│   ├── tests/              automatic tests with pretend outside services
 │   └── src/
 │       ├── routes/         HTTP routes and request validation
 │       ├── controllers/    request and response handling
@@ -187,6 +208,7 @@ In production (`NODE_ENV=production`) the API requires `MONGO_URI` and `JWT_SECR
 │       ├── queues/         BullMQ and in-memory queue, execution worker
 │       ├── models/         Mongoose models
 │       └── config/         environment, database, Socket.IO
+├── .github/workflows/      runs the tests on every push
 ├── docs/                   deployment guide and original specification
 ├── render.yaml             Render Blueprint for the API
 ├── spec.md                 full product and technical specification
@@ -257,4 +279,4 @@ Other current limitations:
 - Switch, filter and loop nodes
 - Real event triggers and webhook URLs
 - More integrations, such as Notion, GitHub, Telegram and Airtable
-- An automated test suite in CI
+- Automated tests for the website

@@ -78,6 +78,7 @@
 | Settings page | Not built (nav item shows "Soon") |
 | Event triggers (new Gmail email, new Slack message, webhook URL) | Not wired; these triggers only start a run manually |
 | Hosting | Live: client on Vercel, API on Render, both deployed from `main` on GitHub |
+| Automated tests | Done for the server (`server/tests`), run by GitHub Actions on every push; the client has none |
 
 ---
 
@@ -125,9 +126,11 @@ AI-agent-workflow/
 ├── docs/spec-original.md       ← original prompt-style spec
 ├── .gitignore                  (node_modules, .next, .env*, server/.mongo-memory/)
 ├── .claude/launch.json         (dev server configs: server, client, client-3001)
+├── .github/workflows/tests.yml runs the server tests on every push
 ├── server/
 │   ├── .env.example
 │   ├── package.json
+│   ├── tests/                  `npm test`: planner, recovery, run, aiFallback, builder, api (see §21)
 │   └── src/
 │       ├── server.js           HTTP server + Socket.IO + queue + worker bootstrap, graceful shutdown
 │       ├── app.js              Express app, middleware, route mounting
@@ -701,18 +704,26 @@ The visual language follows the **Autonomous Ops** design (MotionSites), constra
 
 ## 21. Testing and verification
 
-The repository has no committed test suite yet. During the build, these scripted checks were run (they live in the session scratchpad, not the repo) and all passed:
+`npm test` in `server/` runs the committed suite with Node's built-in test runner (no extra packages, about 10 seconds). `tests/helpers.js` blanks every key and address first, so no test can reach a real service or database. GitHub Actions runs it on every push.
+
+| File in `server/tests` | Checks |
+|---|---|
+| `planner.test.js` | order, loops, exactly one trigger, loose steps, confidence score |
+| `recovery.test.js` | waits of 1/2/4 s, 2/4/8 s and 30/60/120 s, giving up after 3 retries, errors that are never retried |
+| `run.test.js` | whole runs through the orchestrator: retry without repeating steps, expired login, input and output checks, branches, pause/resume, cancel, redaction |
+| `aiFallback.test.js` | the real Google SDK against a pretend Gemini: overloaded models, wrong key, odd answers, workflows that are refused |
+| `builder.test.js` | 98 everyday requests (`fixtures/requests.js`) and 1,000 generated wordings, each run through the orchestrator by `checkWorkflow.js`: every AI step gets the real content, every result is delivered, no blank or raw values |
+| `api.test.js` | the real API on an in-memory database: sign-in, one sentence to a finished run, privacy between users, deleting runs |
+
+Further checks were run during the build with scripts that are not in the repository, and all passed:
 
 | Suite | Checks |
 |---|---|
 | Phase 1 API | register/duplicate/weak password, `/me` with valid/missing/bad token, login rate limit 401×5 → 429, 404 shape |
 | Phase 2 API | create/sanitise, version bump, stale version 409, activation checks, structural errors, duplicate, search/filter, dashboard, ownership |
 | Phase 3 | 9 rule-based prompts, generate endpoint, mocked OpenRouter success / bad type / non-JSON fallback |
-| Rule-based builder | 98 everyday prompts and 12,000 generated wordings, each run through the orchestrator: every AI step gets the real content, every result is delivered, no blank or raw cells |
 | Phase 4 API (24) | AI + logic branching run, Gmail `INTEGRATION_NOT_CONNECTED` escalation without retry, missing fields, SSRF block, pause/resume without repeating steps, cancel, retry, lists, dashboard, notifications |
-| Phase 4 agents (17) | classification table, backoff 1/2/4 s, escalate after 3, transient-then-success, rate-limit exhaustion, output validation |
 | AI fallback (47) | real SDK and orchestrator against a fake Gemini: busy, hanging, rate-limited, missing and misconfigured models, all models down, recovery after an outage, cancel while waiting, invalid key, OpenRouter failing alongside |
-| Run deletion (28) | one run / all failed runs, logs + memory + notifications removed with them, dashboard rate, refused while running, other users' runs untouched |
 | Phase 5 (32) | OAuth URL, callback, encrypted storage, state reuse/tamper/mismatch, cancel, Gmail MIME, token refresh, revoked → expired + notification, Sheets, Slack error mapping, Discord, enable/disable, test, disconnect, no tokens in logs |
 | Phase 6 unit (17) | cron parse/match/timezones, invalid cron/timezone flags, queue retry backoff, scheduler, Redis fallback |
 | Phase 6 live (18) | socket auth, room ownership, one event per log, status stream, live notification, no cross-user leak, cron fire, draft not scheduled, pause removes schedule |
@@ -720,7 +731,7 @@ The repository has no committed test suite yet. During the build, these scripted
 
 **Acceptance (end to end):** register → connect Gmail and Slack → generate "summarize 'Q3 revenue grew 12%' and email it to me@example.com and post it to #general" → edit a node → save → run → watch planner/execution/validation/recovery/monitoring stream live → pause and resume → see COMPLETED → receive the email and Slack message → success notification in the drawer → reopen the run and read the full timeline. *(Steps needing real OAuth apps are not yet verified.)*
 
-Before calling any change done: `npx next build` in `client/` must succeed, and the API must boot with no env vars set.
+Before calling any change done: `npm test` in `server/` and `npx next build` in `client/` must succeed, and the API must boot with no env vars set.
 
 ---
 
@@ -732,7 +743,7 @@ Before calling any change done: `npx next build` in `client/` must succeed, and 
 - Event triggers (Gmail new email, Slack message, webhook URL) don't fire on their own yet.
 - No loop / switch / filter / code nodes; no sub-workflows.
 - Per-user AI keys are not supported (server keys only).
-- No Settings page, no privacy/terms pages, no committed tests.
+- No Settings page, no privacy/terms pages, no automated tests for the client.
 - BullMQ (real Redis), Discord and OpenRouter are untested against live services.
 - Single-process assumptions in pause/resume coordination (`activeRuns` set).
 
@@ -743,7 +754,7 @@ Before calling any change done: `npx next build` in `client/` must succeed, and 
 4. Real triggers: webhook URLs, Gmail/RSS polling, Slack events, fixed interval.
 5. More actions on existing providers (Gmail reply/label, Sheets update/find, Slack DM/reaction).
 6. New providers (Notion, GitHub, Telegram, Airtable, Calendar, Postgres).
-7. Settings page, committed test suite, CI.
+7. Settings page, automated tests for the client.
 
 ---
 
