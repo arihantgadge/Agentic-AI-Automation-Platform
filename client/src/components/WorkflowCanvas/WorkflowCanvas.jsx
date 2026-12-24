@@ -7,6 +7,9 @@ import { CATEGORY_STYLES } from '@/utils/nodeIcons';
 
 export const DRAG_MIME = 'application/agentflow-node';
 
+/** React Flow v13 reads a plain number as pixels, so the padding needs its unit. */
+export const FIT_VIEW = { padding: '12%', maxZoom: 1 };
+
 const nodeTypes = { agentNode: CustomNode };
 
 const defaultEdgeOptions = {
@@ -83,7 +86,7 @@ export default function WorkflowCanvas({ readOnly = false, animated = false }) {
       snapToGrid
       snapGrid={[20, 20]}
       fitView
-      fitViewOptions={{ padding: 0.3, maxZoom: 1 }}
+      fitViewOptions={FIT_VIEW}
       minZoom={0.2}
       maxZoom={2}
       // React Flow v13: forceColorMode (formerly colorMode); otherwise it follows the OS setting.

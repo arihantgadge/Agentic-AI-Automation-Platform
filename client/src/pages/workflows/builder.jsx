@@ -4,7 +4,7 @@ import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import { SparkleIcon, XIcon } from '@phosphor-icons/react';
 import AppShell from '@/components/AppShell/AppShell';
 import ProtectedRoute from '@/components/ProtectedRoute/ProtectedRoute';
-import WorkflowCanvas from '@/components/WorkflowCanvas/WorkflowCanvas';
+import WorkflowCanvas, { FIT_VIEW } from '@/components/WorkflowCanvas/WorkflowCanvas';
 import WorkflowToolbar from '@/components/WorkflowToolbar/WorkflowToolbar';
 import PromptInputPanel from '@/components/PromptInputPanel/PromptInputPanel';
 import GraphPreviewPanel from '@/components/GraphPreviewPanel/GraphPreviewPanel';
@@ -70,7 +70,7 @@ function Builder() {
       const data = await workflowApi.generate(text);
       loadDraft({ ...data.workflow, generatedBy: data.generatedBy });
       setResult({ generatedBy: data.generatedBy, attempts: data.attempts });
-      setTimeout(() => fitView({ padding: 0.3, maxZoom: 1, duration: 300 }), 60);
+      setTimeout(() => fitView({ ...FIT_VIEW, duration: 300 }), 60);
     } catch (err) {
       toast.error(getErrorMessage(err, 'Generation failed'));
     } finally {

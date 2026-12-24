@@ -28,7 +28,7 @@ export default function WorkflowToolbar({
         <ArrowLeftIcon className="h-4 w-4" />
       </Link>
       {onTogglePalette && (
-        <button onClick={onTogglePalette} className="rounded-md p-1.5 text-stone-500 hover:bg-stone-100 lg:hidden dark:hover:bg-stone-800" aria-label="Toggle node palette">
+        <button onClick={onTogglePalette} className="rounded-md p-1.5 text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800" title="Show or hide the node list" aria-label="Show or hide the node list">
           <SidebarSimpleIcon className="h-4 w-4" />
         </button>
       )}

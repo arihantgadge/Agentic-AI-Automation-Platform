@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
-import { ReactFlowProvider } from '@xyflow/react';
+import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import { CircleNotchIcon, WarningIcon } from '@phosphor-icons/react';
 import AppShell from '@/components/AppShell/AppShell';
 import ProtectedRoute from '@/components/ProtectedRoute/ProtectedRoute';
-import WorkflowCanvas from '@/components/WorkflowCanvas/WorkflowCanvas';
+import WorkflowCanvas, { FIT_VIEW } from '@/components/WorkflowCanvas/WorkflowCanvas';
 import WorkflowToolbar from '@/components/WorkflowToolbar/WorkflowToolbar';
 import NodePalette from '@/components/NodePalette/NodePalette';
 import NodeConfigPanel from '@/components/NodeConfigPanel/NodeConfigPanel';
@@ -16,16 +16,19 @@ import { ConfirmModal } from '@/components/ui/Modal';
 import { workflowApi } from '@/services/workflowApi';
 import { getErrorMessage } from '@/services/api';
 import { useWorkflowStore } from '@/store/workflowStore';
-import { toast } from '@/store/uiStore';
+import { toast, useUiStore } from '@/store/uiStore';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
 
 function Editor() {
   const router = useRouter();
   const { id } = router.query;
+  const { fitView } = useReactFlow();
   const { workflow, dirty, selectedNodeId, loadCatalog, loadWorkflow, markSaved, toPayload, reset } = useWorkflowStore();
   const [loadError, setLoadError] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [showPalette, setShowPalette] = useState(false);
+  const [showPalette, setShowPalette] = useState(false); // small-screen drawer
+  const paletteHidden = useUiStore((s) => s.paletteHidden);
+  const togglePaletteHidden = useUiStore((s) => s.togglePaletteHidden);
   const [showPanel, setShowPanel] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -98,6 +101,17 @@ function Editor() {
     return () => window.removeEventListener('keydown', onKey);
   }, [save]);
 
+  /** Re-centers the workflow after a panel toggles. React Flow measures the resized canvas at the end of the next frame, so fit in the one after. */
+  const refitCanvas = () => requestAnimationFrame(() => requestAnimationFrame(() => fitView({ ...FIT_VIEW, duration: 300 })));
+
+  /** The palette is a drawer on small screens and a docked column from Tailwind's lg up. */
+  const togglePalette = () => {
+    if (window.matchMedia('(min-width: 1024px)').matches) {
+      togglePaletteHidden();
+      refitCanvas();
+    } else setShowPalette((s) => !s);
+  };
+
   const duplicate = async () => {
     if (dirty) {
       toast.info('Save your changes before duplicating');
@@ -168,12 +182,12 @@ function Editor() {
           onDelete={() => setConfirmDelete(true)}
           onRun={run}
           runDisabledReason={starting ? 'Starting…' : undefined}
-          onTogglePalette={() => setShowPalette((s) => !s)}
+          onTogglePalette={togglePalette}
           onTogglePanel={() => setShowPanel((s) => !s)}
         />
 
         <div className="relative flex min-h-0 flex-1">
-          <aside className={`${sidePanelBase} left-0 w-72 border-r ${showPalette ? 'translate-x-0' : '-translate-x-full'}`} aria-label="Node palette">
+          <aside className={`${sidePanelBase} left-0 w-72 border-r ${showPalette ? 'translate-x-0' : '-translate-x-full'} ${paletteHidden ? 'lg:hidden' : ''}`} aria-label="Node palette">
             <NodePalette onAdded={() => setShowPalette(false)} />
           </aside>
 
@@ -192,6 +206,7 @@ function Editor() {
             executionId={runId}
             onClose={() => setRunId(null)}
             onRetried={(execution) => setRunId(execution.id)}
+            onToggle={refitCanvas}
           />
         )}
       </div>
