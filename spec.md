@@ -130,7 +130,7 @@ AI-agent-workflow/
 ├── server/
 │   ├── .env.example
 │   ├── package.json
-│   ├── tests/                  `npm test`: planner, recovery, run, aiFallback, builder, api (see §21)
+│   ├── tests/                  `npm test`: planner, recovery, run, sheets, aiFallback, builder, api (see §21)
 │   └── src/
 │       ├── server.js           HTTP server + Socket.IO + queue + worker bootstrap, graceful shutdown
 │       ├── app.js              Express app, middleware, route mounting
@@ -508,6 +508,8 @@ Invalid transitions return 409.
 | Slack | Slack OAuth v2 | `chat:write chat:write.public channels:read channels:history` | `postMessage` (maps `{ok:false}` errors: invalid_auth/token_revoked → AUTH_EXPIRED, not_in_channel/missing_scope → PERMISSION_DENIED, ratelimited → RATE_LIMIT) |
 | Discord | OAuth2 `bot` scope adds the bot to a server (permissions 3072: view + send) | posts with `DISCORD_BOT_TOKEN` | `postMessage` (numeric channel id, ≤ 2000 chars, mentions disabled) |
 
+**Sheet cells:** `appendRow` sends them as `USER_ENTERED`, so `7670` and `2027-02-10` become a number and a date. Text that starts like a formula (`=`, `+`, `-`, `@`) gets an apostrophe in front, which Sheets hides, and stays plain text; negative numbers stay numbers. A formula typed into the step itself becomes text too, because by then it looks the same as text from an email.
+
 ### OAuth flow
 1. `GET /api/integrations/oauth/:provider/start` (authenticated) → `{ url }`. The client navigates there (a redirect cannot carry the JWT).
 2. `state` is a JWT (`purpose: oauth`, user id, provider, random nonce) that expires in **10 minutes** and is **single use**.
@@ -711,6 +713,7 @@ The visual language follows the **Autonomous Ops** design (MotionSites), constra
 | `planner.test.js` | order, loops, exactly one trigger, loose steps, confidence score |
 | `recovery.test.js` | waits of 1/2/4 s, 2/4/8 s and 30/60/120 s, giving up after 3 retries, errors that are never retried |
 | `run.test.js` | whole runs through the orchestrator: retry without repeating steps, expired login, input and output checks, branches, pause/resume, cancel, redaction |
+| `sheets.test.js` | the row sent to a pretend Google Sheets, also in a whole run: text that starts like a formula becomes plain text, phone numbers keep their plus sign, numbers, amounts and dates are not changed |
 | `aiFallback.test.js` | the real Google SDK against a pretend Gemini: overloaded models, wrong key, odd answers, workflows that are refused |
 | `builder.test.js` | 98 everyday requests (`fixtures/requests.js`) and 1,000 generated wordings, each run through the orchestrator by `checkWorkflow.js`: every AI step gets the real content, every result is delivered, no blank or raw values |
 | `api.test.js` | the real API on an in-memory database: sign-in, one sentence to a finished run, privacy between users, deleting runs |

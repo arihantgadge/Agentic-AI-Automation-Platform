@@ -142,6 +142,7 @@ The tests take about 10 seconds and need no keys or accounts: Gmail, Google Shee
 | `planner.test.js` | The order of the steps, loops, the confidence score |
 | `recovery.test.js` | Which errors are retried and after how long, and which ones stop the run |
 | `run.test.js` | Whole runs: retries, branches, pause and resume, cancel, hidden secrets |
+| `sheets.test.js` | Text from an email never becomes a formula in a Google Sheet, while numbers and dates still work |
 | `aiFallback.test.js` | Google's real SDK against a pretend Gemini that is busy, refuses the key or gives bad answers |
 | `builder.test.js` | 98 everyday requests and 1,000 generated wordings: each one is built, run and checked |
 | `api.test.js` | The real API: signing in, one sentence to a finished run, privacy between users, deleting runs |

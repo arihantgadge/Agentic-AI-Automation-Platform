@@ -3,6 +3,21 @@ const { StepError } = require('../utils/StepError');
 
 const API = 'https://sheets.googleapis.com/v4/spreadsheets';
 
+// The signs OWASP lists for "CSV injection" (the wide ones are typed on Japanese keyboards), also when spaces
+// or invisible characters come first.
+const FORMULA_START = /^[\s\p{C}]*[=+\-@＝＋－＠]/u;
+// -5, -12.50, -₹1,200 or -5%: only digits and separators, so there is nothing to run.
+const NEGATIVE_NUMBER = /^\s*-[\s.\p{Sc}]*\d[\d\s.,%\p{Sc}]*$/u;
+
+/**
+ * Google reads a cell as if the user had typed it: text from an email could run as a formula, and a phone
+ * number would lose its plus sign. An apostrophe in front, which Sheets does not show, keeps it plain text.
+ */
+function plainText(cell) {
+  const risky = typeof cell === 'string' && FORMULA_START.test(cell) && !NEGATIVE_NUMBER.test(cell);
+  return risky ? `'${cell}` : cell;
+}
+
 /** Accepts a row array, an array of rows, a single value, or a JSON string of those. */
 function toRows(values) {
   let v = values;
@@ -16,7 +31,7 @@ function toRows(values) {
   if (!Array.isArray(v)) v = [v];
   if (v.length === 0) throw new StepError('MISSING_FIELDS', 'Row values are empty');
   const rows = Array.isArray(v[0]) ? v : [v];
-  return rows.map((row) => row.map((cell) => (cell !== null && typeof cell === 'object' ? JSON.stringify(cell) : cell ?? '')));
+  return rows.map((row) => row.map((cell) => plainText(cell !== null && typeof cell === 'object' ? JSON.stringify(cell) : cell ?? '')));
 }
 
 /** Pulls the ID out of a full spreadsheet URL if one was pasted. */
