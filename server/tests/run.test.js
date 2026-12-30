@@ -41,6 +41,18 @@ test('an email becomes a sheet row and a Slack message', async () => {
   assert.equal(apps.callsTo('slack.postMessage')[0].config.text, 'New email: Pay 7,670 by Friday');
 });
 
+test('a saved workflow with shortened placeholders still delivers the real values', async () => {
+  const apps = pretendApps();
+  const read = [];
+  const shortened = JSON.parse(JSON.stringify(emailWorkflow()).replaceAll('.output.', '.'));
+  const run = await runAgents(shortened, { input: email, apps, ai: async (_type, { text }) => { read.push(text); return ai(); } });
+
+  assert.equal(run.status, 'COMPLETED');
+  assert.deepEqual(read, [email.body]);
+  assert.deepEqual(apps.callsTo('google-sheets.appendRow')[0].config.values, ['billing@acme.example', 'Pay 7,670 by Friday']);
+  assert.equal(apps.callsTo('slack.postMessage')[0].config.text, 'New email: Pay 7,670 by Friday');
+});
+
 test('the timeline shows what every agent did', async () => {
   const run = await runAgents(emailWorkflow(), { input: email, ai });
   const eventsOf = (agent) => run.timeline.filter((e) => e.agent === agent).map((e) => e.eventType);

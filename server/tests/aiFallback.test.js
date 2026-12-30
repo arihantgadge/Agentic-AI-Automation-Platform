@@ -107,6 +107,25 @@ test('a workflow from Gemini is used when it passes the checks', async () => {
   assert.deepEqual(workflow.nodes.map((n) => n.data.nodeType), ['trigger.manual', 'ai.summarize']);
 });
 
+test('placeholders that Gemini shortened are repaired, and nothing else is touched', async () => {
+  pretendGemini(() => JSON.stringify({
+    name: 'Ring enquiry',
+    nodes: [
+      { id: 'trigger', nodeType: 'trigger.gmail.newEmail', config: {} },
+      { id: 'n1', nodeType: 'ai.extractFields', config: { text: '{{trigger.body}}', fields: 'metal, carat' } },
+      { id: 'n2', nodeType: 'action.slack.postMessage', config: { channel: '#general', text: '{{n1.fields.metal}} | {{n1.output.fields.carat}} | {{someone.else}}' } },
+    ],
+    edges: [{ source: 'trigger', target: 'n1' }, { source: 'n1', target: 'n2' }],
+  }));
+
+  const { generatedBy, workflow } = await ai.generateWorkflow('Post the metal and carat of new ring enquiries to #general');
+  const config = (id) => workflow.nodes.find((n) => n.id === id).data.config;
+
+  assert.equal(generatedBy, 'gemini');
+  assert.equal(config('n1').text, '{{trigger.output.body}}');
+  assert.equal(config('n2').text, '{{n1.output.fields.metal}} | {{n1.output.fields.carat}} | {{someone.else}}');
+});
+
 test('a bad workflow is refused, and the backup builder makes one instead', async () => {
   const trigger = { id: 'trigger', nodeType: 'trigger.manual' };
   const post = (id) => ({ id, nodeType: 'action.slack.postMessage', config: { channel: '#general', text: 'Hi' } });

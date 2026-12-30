@@ -9,6 +9,7 @@ const { getCatalog, getNodeDefinition, validateGraph } = require('./nodeCatalog'
 const { buildFromPrompt } = require('./ruleBasedGenerator');
 const { autoLayout } = require('./graphLayout');
 const { sanitizeGraph } = require('./workflowService');
+const { addMissingOutput } = require('../utils/templateResolver');
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const DEFAULT_OPENROUTER_MODEL = 'openrouter/auto';
@@ -286,6 +287,7 @@ Rules:
 - Fill every required config field. Use concrete values from the request (email addresses, #channels, URLs, quoted text).
   If a value cannot be known (e.g. a spreadsheet ID or Discord channel ID), use an empty string.
 - Pass data between nodes with templates: {{nodeId.output.field}} using the outputs listed above.
+- Always keep ".output" in templates: write {{n1.output.category}}, never {{n1.category}}.
 - ai.summarize, ai.classify and ai.extractFields read the original content, e.g. {{trigger.output.body}}, not another AI node's output, unless the request asks for that.
 - Give each extracted field its own sheet column, and never deliver a category without the text it describes.
 - json fields are JSON strings, e.g. "[\\"{{n1.output.fields.amount}}\\"]".
@@ -341,6 +343,11 @@ function normalizeLlmWorkflow(raw) {
   });
 
   const ids = new Set(nodes.map((n) => n.id));
+  nodes.forEach(({ data }) => {
+    Object.keys(data.config).forEach((name) => {
+      data.config[name] = addMissingOutput(data.config[name], ids);
+    });
+  });
   const edges = (Array.isArray(raw.edges) ? raw.edges : [])
     .filter((e) => ids.has(e.source) && ids.has(e.target))
     .map((e) => ({

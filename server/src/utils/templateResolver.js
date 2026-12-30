@@ -61,4 +61,15 @@ function referencedNodes(value) {
   return [...ids];
 }
 
-module.exports = { resolveDeep, resolveString, referencedNodes };
+/**
+ * AI models sometimes shorten {{n1.output.category}} to {{n1.category}}, which would reach the sheet
+ * or the next AI step as plain text. Puts ".output" back, but only for ids that are steps in this workflow.
+ */
+function addMissingOutput(text, nodeIds) {
+  if (typeof text !== 'string') return text;
+  return text.replace(/\{\{\s*([\w-]+)\.(?!output(?:[.\s[}]|$))([\w.[\]-]+)\s*\}\}/g, (match, id, path) =>
+    nodeIds.has(id) ? `{{${id}.output.${path}}}` : match
+  );
+}
+
+module.exports = { resolveDeep, resolveString, referencedNodes, addMissingOutput };

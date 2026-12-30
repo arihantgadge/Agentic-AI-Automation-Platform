@@ -21,7 +21,7 @@ const validation = require('./validationAgent');
 const recovery = require('./recoveryAgent');
 const { createMonitor } = require('./monitoringAgent');
 const { getNodeDefinition } = require('../services/nodeCatalog');
-const { resolveDeep } = require('../utils/templateResolver');
+const { resolveDeep, addMissingOutput } = require('../utils/templateResolver');
 const { StepError } = require('../utils/StepError');
 
 let langGraphModule;
@@ -79,7 +79,15 @@ function summarize(output) {
 async function run({ snapshot, input = {}, resumeStates = null, deps }) {
   const monitor = createMonitor(deps.sink);
   const langGraph = langGraphStatus();
-  const nodes = snapshot.nodes || [];
+  const nodeIds = new Set((snapshot.nodes || []).map((n) => n.id));
+  // Workflows saved before generation repaired short templates still contain them.
+  const nodes = (snapshot.nodes || []).map((n) => ({
+    ...n,
+    data: {
+      ...n.data,
+      config: Object.fromEntries(Object.entries(n.data?.config || {}).map(([name, value]) => [name, addMissingOutput(value, nodeIds)])),
+    },
+  }));
   const edges = snapshot.edges || [];
   const byId = new Map(nodes.map((n) => [n.id, n]));
 
