@@ -53,6 +53,34 @@ test('a saved workflow with shortened placeholders still delivers the real value
   assert.equal(apps.callsTo('slack.postMessage')[0].config.text, 'New email: Pay 7,670 by Friday');
 });
 
+test('a field name may contain spaces', async () => {
+  const apps = pretendApps();
+  await runAgents(chain(
+    step('mail', 'trigger.gmail.newEmail'),
+    step('ask', 'ai.extractFields', { text: '{{mail.output.body}}', fields: 'metal, ring size' }),
+    step('row', 'action.sheets.appendRow', { spreadsheetId: 'sheet-1', sheetName: 'Sheet1', values: '["{{ask.output.fields.ring size}}","{{ ask.fields.ring size }}"]' }),
+  ), { input: email, apps, ai: async () => ({ fields: { metal: 'gold', 'ring size': 6 } }) });
+
+  assert.deepEqual(apps.callsTo('google-sheets.appendRow')[0].config.values, [6, 6]);
+});
+
+test('a placeholder that cannot be filled in is never passed over in silence', async () => {
+  const apps = pretendApps();
+  const text = 'Hi {{customer.name}}, {{sum.summary}}{{sum.sumary}}{{gone.output.summary}}';
+  const run = await runAgents(chain(
+    step('mail', 'trigger.gmail.newEmail'),
+    step('sum', 'ai.summarize', { text: '{{mail.output.body}}' }),
+    step('post', 'action.slack.postMessage', { channel: '#general', text }),
+  ), { input: email, apps, ai });
+
+  assert.equal(apps.callsTo('slack.postMessage')[0].config.text, 'Hi {{customer.name}}, Pay 7,670 by Friday', 'text that names no step is left alone');
+  const [warning, ...others] = run.timeline.filter((e) => e.level === 'warning');
+  assert.deepEqual(others, []);
+  assert.equal(warning.nodeId, 'post');
+  assert.match(warning.message, /3 placeholder\(s\) could not be filled in/);
+  assert.deepEqual(warning.metadata.unresolved, ['{{customer.name}}', 'sum.output.sumary', 'gone.output.summary']);
+});
+
 test('the timeline shows what every agent did', async () => {
   const run = await runAgents(emailWorkflow(), { input: email, ai });
   const eventsOf = (agent) => run.timeline.filter((e) => e.agent === agent).map((e) => e.eventType);

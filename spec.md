@@ -393,7 +393,7 @@ Field types: `text | textarea | email | number | select | boolean | json | cron`
 | logic | `logic.transform` | mapping* (json) | result |
 | logic | `logic.merge` | mode* (object / array) | result |
 
-**Templates:** config values reference earlier outputs with `{{nodeId.output.path}}` (`utils/templateResolver.js`). A value that is exactly one template resolves to the raw value (object, number); templates inside text are stringified. Unresolvable references become `""` and are reported. JSON fields are parsed first, then templates inside them are resolved.
+**Templates:** config values reference earlier outputs with `{{nodeId.output.path}}` (`utils/templateResolver.js`). AI models sometimes leave out `.output`; it is put back when a workflow is generated and again when it runs, for ids of nodes in that workflow. A value that is exactly one template resolves to the raw value (object, number); templates inside text are stringified. Unresolvable references become `""`; other text in `{{ }}` can be meant for another service, so it stays as it is. The timeline warns about both. JSON fields are parsed first, then templates inside them are resolved.
 
 ---
 

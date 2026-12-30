@@ -187,7 +187,7 @@ async function run({ snapshot, input = {}, resumeStates = null, deps }) {
         await monitor.emit('validation', 'validation.passed', {
           level: unresolved.length ? 'warning' : 'info',
           nodeId,
-          message: unresolved.length ? `Inputs OK for "${label}", but ${unresolved.length} reference(s) were empty` : `Inputs OK for "${label}"`,
+          message: unresolved.length ? `Inputs OK for "${label}", but ${unresolved.length} placeholder(s) could not be filled in` : `Inputs OK for "${label}"`,
           metadata: unresolved.length ? { unresolved } : {},
         });
 

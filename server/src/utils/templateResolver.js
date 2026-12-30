@@ -3,9 +3,13 @@
  * - A string that is exactly one template resolves to the raw value (object, number, ...).
  * - Templates inside longer text are stringified in place.
  * - Unresolvable references become "" and are reported in `missing`.
+ * - Other text in {{ }} can be meant for another service, so it stays as it is. It is reported too, because
+ *   usually it is a typing mistake.
+ * A path may contain spaces, since a field can be called "ring size".
  */
-const TEMPLATE = /\{\{\s*([\w-]+)\.output(?:\.([\w.[\]-]+))?\s*\}\}/g;
-const WHOLE = /^\{\{\s*([\w-]+)\.output(?:\.([\w.[\]-]+))?\s*\}\}$/;
+const TEMPLATE = /\{\{\s*([\w-]+)\.output(?:\.([^{}]*[^{}\s]))?\s*\}\}/g;
+const WHOLE = /^\{\{\s*([\w-]+)\.output(?:\.([^{}]*[^{}\s]))?\s*\}\}$/;
+const PLACEHOLDER = /\{\{[^{}]+\}\}/g;
 
 function getPath(obj, path) {
   if (!path) return obj;
@@ -32,6 +36,7 @@ function stringify(value) {
 }
 
 function resolveString(str, context, missing) {
+  missing.push(...(str.match(PLACEHOLDER) || []).filter((text) => !WHOLE.test(text)));
   const whole = str.match(WHOLE);
   if (whole) {
     const v = lookup(context, whole[1], whole[2], missing);
@@ -67,7 +72,7 @@ function referencedNodes(value) {
  */
 function addMissingOutput(text, nodeIds) {
   if (typeof text !== 'string') return text;
-  return text.replace(/\{\{\s*([\w-]+)\.(?!output(?:[.\s[}]|$))([\w.[\]-]+)\s*\}\}/g, (match, id, path) =>
+  return text.replace(/\{\{\s*([\w-]+)\.(?!output(?:[.\s[}]|$))([^{}]*[^{}\s])\s*\}\}/g, (match, id, path) =>
     nodeIds.has(id) ? `{{${id}.output.${path}}}` : match
   );
 }
