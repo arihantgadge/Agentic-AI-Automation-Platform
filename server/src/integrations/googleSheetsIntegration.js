@@ -43,6 +43,17 @@ function spreadsheetId(value) {
   return id;
 }
 
+/**
+ * Google adds a row under the last block of filled cells, and an empty cell can split a row into two blocks: the
+ * next row would then start in the middle. Searching only column A keeps every row at the left. The quotes are
+ * for names like Q1, which is also a cell. A step can name a range itself (Sheet1!C:C) to start somewhere else.
+ */
+function appendRange(sheetName) {
+  const name = String(sheetName || 'Sheet1');
+  const isRange = /^'|!./.test(name);
+  return isRange ? name : `'${name.replace(/'/g, "''")}'!A:A`;
+}
+
 class GoogleSheetsIntegration extends GoogleIntegration {
   constructor() {
     super({ id: 'google-sheets', label: 'Google Sheets', scopes: ['https://www.googleapis.com/auth/spreadsheets'] });
@@ -56,7 +67,7 @@ class GoogleSheetsIntegration extends GoogleIntegration {
   async execute(action, config, credentials) {
     if (action === 'appendRow') {
       const id = spreadsheetId(config.spreadsheetId);
-      const range = encodeURIComponent(String(config.sheetName || 'Sheet1'));
+      const range = encodeURIComponent(appendRange(config.sheetName));
       const res = await this.request(`${API}/${id}/values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {
         method: 'POST',
         headers: this.auth(credentials),
