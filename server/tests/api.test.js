@@ -186,15 +186,18 @@ test('a request without a body is not a server error', async () => {
 test('a waiting run stops as soon as it is paused, and carries on after that', async () => {
   const as = hana;
   const { id } = await run(as, await save(as, 'Nap', step('nap', 'logic.delay', { seconds: 60 })), { until: ['RUNNING'] });
+  const nap = async () => (await as('GET', `/executions/${id}`)).data.nodeStates.nap?.status;
+  const becomes = async (status) => {
+    for (let i = 0; i < 50 && (await nap()) !== status; i += 1) await wait(100);
+    assert.equal(await nap(), status);
+  };
+  await becomes('running');
+  await wait(1700); // by now it only looks for a pause every few seconds by itself
+
   const started = Date.now();
   await as('POST', `/executions/${id}/pause`);
-  let states = {};
-  for (let i = 0; i < 30 && states.nap?.status !== 'pending'; i += 1) {
-    await wait(100);
-    states = (await as('GET', `/executions/${id}`)).data.nodeStates;
-  }
-  assert.equal(states.nap.status, 'pending');
-  assert.ok(Date.now() - started < 2000);
+  await becomes('pending');
+  assert.ok(Date.now() - started < 1000, `stopped after ${Date.now() - started} ms`);
   assert.equal((await as('POST', `/executions/${id}/resume`)).data.status, 'RUNNING');
   await as('POST', `/executions/${id}/cancel`);
 });
