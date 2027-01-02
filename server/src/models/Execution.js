@@ -54,6 +54,10 @@ const executionSchema = new Schema(
 );
 
 executionSchema.index({ owner: 1, createdAt: -1 });
+// Counts per status on the dashboard and the runs page.
+executionSchema.index({ owner: 1, status: 1, createdAt: -1 });
+// Runs of one workflow, and the list of workflow names, without reading the (large) runs themselves.
+executionSchema.index({ owner: 1, workflow: 1, createdAt: 1, workflowName: 1 });
 
 module.exports = mongoose.model('Execution', executionSchema);
 module.exports.STATUSES = STATUSES;

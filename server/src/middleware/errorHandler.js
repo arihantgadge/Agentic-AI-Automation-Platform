@@ -1,6 +1,7 @@
 const { AppError } = require('../utils/AppError');
 const logger = require('../utils/logger');
 const { env } = require('../config/env');
+const { redactUrl } = require('../utils/redactUrl');
 
 function notFound(req, _res, next) {
   next(new AppError('NOT_FOUND', `Route ${req.method} ${req.originalUrl} not found`));
@@ -20,7 +21,7 @@ function errorHandler(err, req, res, _next) {
     const details = Object.values(err.errors).map((e) => ({ field: e.path, message: e.message }));
     error = new AppError('VALIDATION_ERROR', details[0]?.message || 'Validation failed', details);
   } else if (!(err instanceof AppError)) {
-    logger.error(`${req.method} ${req.originalUrl}:`, err.stack || err.message);
+    logger.error(`${req.method} ${redactUrl(req.originalUrl)}:`, err.stack || err.message);
     error = new AppError('INTERNAL_ERROR', env.isProduction ? 'Something went wrong' : err.message);
   }
 

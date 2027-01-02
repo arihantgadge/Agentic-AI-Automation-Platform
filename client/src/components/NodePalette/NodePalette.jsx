@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useReactFlow } from '@xyflow/react';
 import { MagnifyingGlassIcon } from '@phosphor-icons/react';
+import { useCatalogStore } from '@/store/catalogStore';
 import { useWorkflowStore } from '@/store/workflowStore';
 import { CATEGORY_STYLES, nodeIcon } from '@/utils/nodeIcons';
 import { DRAG_MIME } from '@/components/WorkflowCanvas/WorkflowCanvas';
@@ -10,7 +11,8 @@ import { DRAG_MIME } from '@/components/WorkflowCanvas/WorkflowCanvas';
  * at the center of the current view. Must be rendered inside a <ReactFlowProvider>.
  */
 export default function NodePalette({ onAdded }) {
-  const { catalog, addNode, nodes, catalogByType } = useWorkflowStore();
+  const { addNode, nodes } = useWorkflowStore();
+  const { catalog, catalogByType } = useCatalogStore();
   const { screenToFlowPosition } = useReactFlow();
   const [query, setQuery] = useState('');
 

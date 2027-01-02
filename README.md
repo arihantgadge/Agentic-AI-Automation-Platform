@@ -135,7 +135,13 @@ Setting `MONGO_URI`, `REDIS_URL`, `OPENROUTER_API_KEY` or `GEMINI_API_KEY` switc
 npm --prefix server test
 ```
 
-The tests take about 10 seconds and need no keys or accounts: Gmail, Google Sheets, Slack and Gemini are replaced by pretend versions, and the database is a throwaway one in memory. GitHub runs them after every push.
+To check everything before a push (tests, website build, page sizes, known vulnerabilities, committed secrets):
+
+```bash
+node scripts/check.js
+```
+
+The tests take less than a minute and need no keys or accounts: Gmail, Google Sheets, Slack and Gemini are replaced by pretend versions, and the database is a throwaway one in memory. GitHub runs them, and builds the website, after every push.
 
 | File in `server/tests` | What it checks |
 |---|---|
@@ -145,7 +151,11 @@ The tests take about 10 seconds and need no keys or accounts: Gmail, Google Shee
 | `sheets.test.js` | Every row starts in column A, and text from an email never becomes a formula in a Google Sheet, while numbers and dates still work |
 | `aiFallback.test.js` | Google's real SDK against a pretend Gemini that is busy, refuses the key or gives bad answers |
 | `builder.test.js` | 98 everyday requests and 1,000 generated wordings: each one is built, run and checked |
-| `api.test.js` | The real API: signing in, one sentence to a finished run, privacy between users, deleting runs |
+| `graph.test.js` | The ordering algorithm behind the planner, the loop check and the layout |
+| `schedule.test.js` | When a schedule runs next, also on rare dates and when the clocks change, and that no schedule can block the server |
+| `sleep.test.js` | Waits stop at once on a pause or cancel and rarely ask the database |
+| `security.test.js` | Attacks that must fail: reaching the private network, signing in with an OAuth link, posting to someone else's Discord server |
+| `api.test.js` | The real API: signing in, one sentence to a finished run, privacy between users, pausing, limits, deleting runs |
 
 ## Deployment
 
@@ -166,6 +176,7 @@ In production (`NODE_ENV=production`) the API requires `MONGO_URI` and `JWT_SECR
 | `CREDENTIAL_ENCRYPTION_KEY` | for integrations | 64 hex characters used to encrypt OAuth tokens |
 | `MONGO_URI` | no | MongoDB connection string; empty uses the in-memory database |
 | `REDIS_URL` | no | Redis URL for BullMQ; empty uses the in-memory queue |
+| `EXECUTION_CONCURRENCY` | no | Runs that may be in progress at once (default `10`) |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | no | OpenRouter access (model defaults to `openrouter/auto`) |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | no | Google Gemini access. Uses the newest Flash model your key can call and switches to Flash-Lite or another Flash model when it is busy; set `GEMINI_MODEL` to try a specific model first |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | for Gmail and Sheets | Google OAuth app |
@@ -209,7 +220,8 @@ In production (`NODE_ENV=production`) the API requires `MONGO_URI` and `JWT_SECR
 │       ├── queues/         BullMQ and in-memory queue, execution worker
 │       ├── models/         Mongoose models
 │       └── config/         environment, database, Socket.IO
-├── .github/workflows/      runs the tests on every push
+├── scripts/check.js        every check before a push, in one command
+├── .github/workflows/      runs the tests and builds the website on every push
 ├── docs/                   deployment guide and original specification
 ├── render.yaml             Render Blueprint for the API
 ├── spec.md                 full product and technical specification
@@ -249,13 +261,15 @@ Responses use one shape: `{ "success": true, "data": … }` or `{ "success": fal
 
 ## Security
 
-- Passwords hashed with bcrypt (cost 12); login attempts rate limited
+- Passwords hashed with bcrypt (cost 12); login attempts rate limited, with the same answer and timing for an unknown email
 - JWT on every protected route and on the Socket.IO connection
 - OAuth tokens encrypted with AES-256-GCM and never returned by the API or written to logs
-- OAuth `state` signed, single use and valid for 10 minutes
+- OAuth `state` signed, single use, valid for 10 minutes and never accepted as a login; one-time codes kept out of the request log
+- Starting runs limited to 30 per minute per user
 - Helmet security headers, CORS restricted to the app's URL, validated request bodies
 - Ownership checks on every workflow, run, integration and notification
-- HTTP steps blocked from reaching private network addresses by default
+- HTTP steps blocked from reaching private network addresses by default, checked again on connecting so DNS rebinding does not work
+- Discord messages only go to channels of the server the user connected
 
 ## Status and limitations
 

@@ -20,6 +20,7 @@ const aiService = require('./aiService');
 const socketService = require('./socketService');
 const orchestrator = require('../agents/orchestrator');
 const { enqueueExecution } = require('../queues/executionQueue');
+const { sleep, wake } = require('../utils/interruptibleSleep');
 
 const ACTIVE = ['RUNNING', 'RETRYING'];
 const LIST_FIELDS = '-workflowSnapshot.nodes -workflowSnapshot.edges -workflowSnapshot.trigger -nodeStates -output -input';
@@ -34,11 +35,11 @@ const SORTS = {
 const activeRuns = new Set();
 
 // ---------------------------------------------------------------- helpers
-async function findOwned(user, id) {
+async function findOwned(user, id, fields) {
   if (!mongoose.isValidObjectId(id)) throw new AppError('NOT_FOUND', 'Execution not found');
   const filter = { _id: id };
   if (user.role !== 'admin') filter.owner = user.id;
-  const execution = await Execution.findOne(filter);
+  const execution = await Execution.findOne(filter).select(fields);
   if (!execution) throw new AppError('NOT_FOUND', 'Execution not found');
   return execution;
 }
@@ -68,18 +69,6 @@ function logEvent(execution, event) {
     { executionId: execution._id || execution.id, workflowId: execution.workflow, ownerId: String(execution.owner) },
     { level: 'info', nodeId: null, metadata: {}, ...event }
   );
-}
-
-function sleepUnless(ms, shouldStop) {
-  return new Promise((resolve) => {
-    const started = Date.now();
-    const tick = async () => {
-      if (await shouldStop()) return resolve('interrupted');
-      if (Date.now() - started >= ms) return resolve('done');
-      return setTimeout(tick, Math.min(500, ms - (Date.now() - started)));
-    };
-    setTimeout(tick, Math.min(500, ms));
-  });
 }
 
 // ---------------------------------------------------------------- create
@@ -128,6 +117,7 @@ async function listExecutions(user, query = {}) {
     Execution.countDocuments({ ...filter, status: 'FAILED' }),
     Execution.aggregate([
       { $match: { owner: new mongoose.Types.ObjectId(user.id) } },
+      { $sort: { workflow: 1, createdAt: 1 } }, // so $last is the newest name; read from the index alone
       { $group: { _id: '$workflow', name: { $last: '$workflowName' } } },
       { $sort: { name: 1 } },
     ]),
@@ -151,7 +141,7 @@ async function getExecution(user, id) {
 }
 
 async function getTimeline(user, id) {
-  const execution = await findOwned(user, id);
+  const execution = await findOwned(user, id, 'status');
   return { executionId: execution.id, status: execution.status, events: await executionLogService.timeline(execution._id) };
 }
 
@@ -165,6 +155,7 @@ async function pauseExecution(user, id) {
   await findOwned(user, id);
   const updated = await transition(id, ['PENDING', 'RUNNING', 'RETRYING'], { status: 'PAUSED' });
   if (!updated) return conflict(user, id, 'pause');
+  wake(updated.id);
   await logEvent(updated, { agent: 'monitoring', eventType: 'execution.pause_requested', level: 'warning', message: 'Pause requested; stopping before the next step' });
   return updated.toJSON();
 }
@@ -184,6 +175,7 @@ async function cancelExecution(user, id) {
   const durationMs = current.startedAt ? completedAt - current.startedAt : 0;
   const updated = await transition(id, ['PENDING', 'RUNNING', 'RETRYING', 'PAUSED'], { status: 'CANCELLED', completedAt, durationMs });
   if (!updated) return conflict(user, id, 'cancel');
+  wake(updated.id);
   await logEvent(updated, { agent: 'monitoring', eventType: 'execution.cancel_requested', level: 'warning', message: 'Cancelled by user' });
   return updated.toJSON();
 }
@@ -319,7 +311,7 @@ async function processExecution({ executionId, resume = false }) {
         },
         integrations: integrationService.forOwner(execution.owner),
         ai: { runTask: aiService.runTask },
-        sleep: (ms) => sleepUnless(ms, async () => (await deps.control.check()) !== 'run'),
+        sleep: (ms) => sleep(executionId, ms, async () => (await deps.control.check()) !== 'run'),
       };
 
       let result;

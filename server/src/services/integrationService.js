@@ -9,9 +9,9 @@
  * - Missing connections fail with INTEGRATION_NOT_CONNECTED; revoked/expired ones with AUTH_EXPIRED.
  */
 const crypto = require('crypto');
-const dns = require('dns').promises;
 const net = require('net');
 const jwt = require('jsonwebtoken');
+const { fetch } = require('undici');
 const Integration = require('../models/Integration');
 const registry = require('../integrations');
 const notificationService = require('./notificationService');
@@ -20,6 +20,7 @@ const { encrypt, decrypt, isEncryptionConfigured } = require('../utils/crypto');
 const { AppError } = require('../utils/AppError');
 const { StepError } = require('../utils/StepError');
 const logger = require('../utils/logger');
+const { isPrivateAddress, publicAgent } = require('../utils/networkGuard');
 
 const OAUTH_PROVIDERS = ['gmail', 'google-sheets', 'slack', 'discord'];
 const STATE_TTL_SECONDS = 600;
@@ -98,7 +99,7 @@ function signState(userId, provider) {
 function verifyState(state) {
   let payload;
   try {
-    payload = jwt.verify(String(state || ''), env.jwtSecret);
+    payload = jwt.verify(String(state || ''), env.jwtSecret, { algorithms: ['HS256'] });
   } catch {
     throw new AppError('VALIDATION_ERROR', 'OAUTH_STATE_INVALID');
   }
@@ -336,17 +337,10 @@ async function disconnect(user, provider) {
 // ================================================================ built-in HTTP request node
 const HTTP_TIMEOUT_MS = 20000;
 const MAX_BODY_CHARS = 100000;
+const MAX_BODY_BYTES = MAX_BODY_CHARS * 4; // a character takes up to 4 bytes
 
-function isPrivateAddress(ip) {
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split('.').map(Number);
-    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
-  }
-  const v6 = ip.toLowerCase();
-  return v6 === '::1' || v6 === '::' || v6.startsWith('fc') || v6.startsWith('fd') || v6.startsWith('fe80') || v6.startsWith('::ffff:127.') || v6.startsWith('::ffff:10.') || v6.startsWith('::ffff:192.168.');
-}
-
-async function assertPublicUrl(rawUrl) {
+/** Rejects URLs that can never be public; names are resolved and checked later, on connecting. */
+function assertPublicUrl(rawUrl) {
   let url;
   try {
     url = new URL(rawUrl);
@@ -360,15 +354,24 @@ async function assertPublicUrl(rawUrl) {
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.internal')) {
     throw new StepError('PERMISSION_DENIED', 'Requests to local or internal hosts are blocked (set ALLOW_PRIVATE_HTTP_TARGETS=true to allow)');
   }
-  const addresses = net.isIP(host)
-    ? [{ address: host }]
-    : await dns.lookup(host, { all: true }).catch(() => {
-        throw new StepError('TRANSIENT', `Could not resolve ${host}`);
-      });
-  if (addresses.some((a) => isPrivateAddress(a.address))) {
-    throw new StepError('PERMISSION_DENIED', 'Requests to private network addresses are blocked (set ALLOW_PRIVATE_HTTP_TARGETS=true to allow)');
-  }
+  // Names are checked by publicAgent when it connects. A literal address is never looked up, so check it here.
+  if (net.isIP(host) && isPrivateAddress(host)) throw privateTarget();
   return url;
+}
+
+const privateTarget = () =>
+  new StepError('PERMISSION_DENIED', 'Requests to private network addresses are blocked (set ALLOW_PRIVATE_HTTP_TARGETS=true to allow)');
+
+/** Reads at most `maxBytes` of a response, so a huge or endless one cannot fill the memory. */
+async function readLimited(res, maxBytes) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of res.body || []) {
+    chunks.push(chunk);
+    size += chunk.length;
+    if (size >= maxBytes) break; // leaving the loop cancels the rest
+  }
+  return Buffer.concat(chunks).subarray(0, maxBytes).toString('utf8');
 }
 
 /** Short, single-line error text from an upstream response body, if it has one. */
@@ -378,7 +381,7 @@ function upstreamMessage(data) {
 }
 
 async function httpRequest(config) {
-  const url = await assertPublicUrl(config.url);
+  const url = assertPublicUrl(config.url);
   const method = (config.method || 'GET').toUpperCase();
   const headers = config.headers && typeof config.headers === 'object' ? { ...config.headers } : {};
   // Many public APIs (GitHub among them) reject requests without a User-Agent.
@@ -391,16 +394,19 @@ async function httpRequest(config) {
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), HTTP_TIMEOUT_MS);
+  const dispatcher = process.env.ALLOW_PRIVATE_HTTP_TARGETS === 'true' ? undefined : publicAgent;
   let res;
+  let text;
   try {
-    res = await fetch(url, { method, headers, body, signal: controller.signal, redirect: 'manual' });
+    res = await fetch(url, { method, headers, body, signal: controller.signal, redirect: 'manual', dispatcher });
+    text = (await readLimited(res, MAX_BODY_BYTES)).slice(0, MAX_BODY_CHARS);
   } catch (err) {
+    if (err.cause?.code === 'EPRIVATE') throw privateTarget();
     throw new StepError('TRANSIENT', err.name === 'AbortError' ? `Request timed out after ${HTTP_TIMEOUT_MS / 1000}s` : `Request failed: ${err.message}`);
   } finally {
     clearTimeout(timer);
   }
 
-  const text = (await res.text()).slice(0, MAX_BODY_CHARS);
   let data = text;
   if ((res.headers.get('content-type') || '').includes('json')) {
     try {
@@ -452,5 +458,4 @@ module.exports = {
   disconnect,
   forOwner,
   httpRequest,
-  isPrivateAddress,
 };

@@ -76,20 +76,32 @@ function isValidTimezone(tz) {
   }
 }
 
+/** Creating a formatter is about 50 times slower than using one, so keep one per timezone. */
+const formatters = new Map();
+function formatterFor(tz) {
+  let fmt = formatters.get(tz);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric',
+      weekday: 'short',
+    });
+    if (formatters.size >= 500) formatters.clear(); // users type the names, so the list must not grow for ever
+    formatters.set(tz, fmt);
+  }
+  return fmt;
+}
+
 /** Calendar parts of `date` in timezone `tz` (default UTC). */
 function partsIn(date, tz = 'UTC') {
-  const fmt = new Intl.DateTimeFormat('en-US', {
-    timeZone: tz || 'UTC',
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-    weekday: 'short',
-  });
-  const p = Object.fromEntries(fmt.formatToParts(date).map((x) => [x.type, x.value]));
+  const p = Object.fromEntries(formatterFor(tz || 'UTC').formatToParts(date).map((x) => [x.type, x.value]));
   return {
+    year: Number(p.year),
     minute: Number(p.minute),
     hour: Number(p.hour) % 24,
     dom: Number(p.day),
@@ -98,23 +110,59 @@ function partsIn(date, tz = 'UTC') {
   };
 }
 
-function matches(parsed, date, tz) {
-  const t = partsIn(date, tz);
-  if (!parsed.minute.has(t.minute) || !parsed.hour.has(t.hour) || !parsed.month.has(t.month)) return false;
+/** Does the schedule run on this calendar day? */
+function dayMatches(parsed, t) {
+  if (!parsed.month.has(t.month)) return false;
   const domOk = parsed.dom.has(t.dom);
   const dowOk = parsed.dow.has(t.dow);
   if (parsed.domRestricted && parsed.dowRestricted) return domOk || dowOk;
   return domOk && dowOk;
 }
 
-/** Next `count` matching minutes after `from` (searches up to ~1 year). */
+function matches(parsed, date, tz) {
+  const t = partsIn(date, tz);
+  return parsed.minute.has(t.minute) && parsed.hour.has(t.hour) && dayMatches(parsed, t);
+}
+
+const MINUTE_MS = 60000;
+const DAY_MINUTES = 24 * 60;
+/** 29 February can be 8 years away (2096 to 2104). */
+const MAX_DAYS_AHEAD = 9 * 366;
+
+/** Days from calendar day `t` to the next one the schedule runs on (at least 1), or null. */
+function daysUntilMatch(parsed, t) {
+  const day = new Date(Date.UTC(t.year, t.month - 1, t.dom));
+  for (let n = 1; n <= MAX_DAYS_AHEAD; n += 1) {
+    day.setUTCDate(day.getUTCDate() + 1);
+    if (dayMatches(parsed, { month: day.getUTCMonth() + 1, dom: day.getUTCDate(), dow: day.getUTCDay() })) return n;
+  }
+  return null;
+}
+
+/**
+ * Next `count` matching minutes after `from`. Skips days and hours that cannot match, because this
+ * runs while the API answers a request: trying every minute of a year blocked the server for 40 s.
+ */
 function nextRuns(expression, tz, count = 1, from = new Date()) {
   const parsed = parseCron(expression);
   const out = [];
-  const d = new Date(Math.floor(from.getTime() / 60000) * 60000 + 60000);
-  for (let i = 0; i < 527040 && out.length < count; i += 1) {
-    if (matches(parsed, d, tz)) out.push(new Date(d));
-    d.setTime(d.getTime() + 60000);
+  let minute = Math.floor(from.getTime() / MINUTE_MS) + 1;
+  while (out.length < count) {
+    const t = partsIn(new Date(minute * MINUTE_MS), tz);
+    const nextQuarter = (Math.floor(minute / 15) + 1) * 15; // clock changes happen on a quarter of an hour
+    if (!dayMatches(parsed, t)) {
+      const days = daysUntilMatch(parsed, t);
+      if (days === null) break; // e.g. 31 February
+      const now = t.hour * 60 + t.minute;
+      // Stop a few hours before the matching day: a clock change on the way must not carry us into it.
+      const target = (days - 1) * DAY_MINUTES + 20 * 60;
+      minute = target > now ? minute + target - now : nextQuarter;
+    } else if (!parsed.hour.has(t.hour)) {
+      minute = nextQuarter;
+    } else {
+      if (parsed.minute.has(t.minute)) out.push(new Date(minute * MINUTE_MS));
+      minute += 1;
+    }
   }
   return out;
 }

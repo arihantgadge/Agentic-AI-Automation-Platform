@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { Background, BackgroundVariant, Controls, MarkerType, MiniMap, ReactFlow, useReactFlow } from '@xyflow/react';
 import CustomNode from './CustomNode';
+import { useCatalogStore } from '@/store/catalogStore';
 import { useWorkflowStore } from '@/store/workflowStore';
 import { useUiStore } from '@/store/uiStore';
 import { CATEGORY_STYLES } from '@/utils/nodeIcons';
@@ -23,8 +24,9 @@ const defaultEdgeOptions = {
  * Must be rendered inside a <ReactFlowProvider>.
  */
 export default function WorkflowCanvas({ readOnly = false, animated = false }) {
-  const { nodes, edges, onNodesChange, onEdgesChange, onConnect, addNode, setSelectedNodeId, catalogByType } =
+  const { nodes, edges, onNodesChange, onEdgesChange, onConnect, addNode, setSelectedNodeId } =
     useWorkflowStore();
+  const catalogByType = useCatalogStore((s) => s.catalogByType);
   const theme = useUiStore((s) => s.theme);
   const { screenToFlowPosition } = useReactFlow();
 

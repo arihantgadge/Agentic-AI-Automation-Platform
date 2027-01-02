@@ -4,12 +4,14 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { setTimeout: wait } = require('node:timers/promises');
+const jwt = require('jsonwebtoken');
 
 // No request log in between the test results.
 require.cache[require.resolve('morgan')] = { loaded: true, exports: () => (_req, _res, next) => next() };
 
 const app = require('../src/app');
 const { connectDB, disconnectDB, dbStatus } = require('../src/config/db');
+const Execution = require('../src/models/Execution');
 const ExecutionLog = require('../src/models/ExecutionLog');
 const Notification = require('../src/models/Notification');
 const queue = require('../src/queues/executionQueue');
@@ -152,4 +154,84 @@ test('a run in progress cannot be deleted until it is cancelled', async () => {
   }
   assert.equal(deleted.status, 200);
   assert.equal(await ExecutionLog.countDocuments({ execution: id }), 0);
+});
+
+// The API allows 10 new accounts per hour, so the tests below share three people.
+let hana;
+let ivan;
+let jaya;
+
+test('the token of a "connect an app" link does not open the API', async () => {
+  hana = await signUp('hana');
+  const { id } = (await hana('GET', '/auth/me')).data.user;
+  const state = jwt.sign({ sub: id, provider: 'slack', purpose: 'oauth', nonce: 'n' }, process.env.JWT_SECRET, { expiresIn: 600 });
+  assert.equal((await request(state, 'GET', '/auth/me')).status, 401);
+});
+
+test('a wrong password and an unknown email get the same answer', async () => {
+  ivan = await signUp('ivan');
+  const wrong = await request(null, 'POST', '/auth/login', { email: 'ivan@example.com', password: 'wrong-password1' });
+  const unknown = await request(null, 'POST', '/auth/login', { email: 'nobody@example.com', password: 'wrong-password1' });
+  assert.equal(wrong.status, 401);
+  assert.deepEqual(unknown, wrong);
+  assert.equal((await request(null, 'POST', '/auth/login', { email: 'ivan@example.com', password: 'Passw0rd!x' })).status, 200);
+});
+
+test('a request without a body is not a server error', async () => {
+  jaya = await signUp('jaya');
+  assert.equal((await jaya('POST', '/workflows')).status, 201);
+  assert.equal((await request(null, 'POST', '/auth/login')).status, 400);
+});
+
+test('a waiting run stops as soon as it is paused, and carries on after that', async () => {
+  const as = hana;
+  const { id } = await run(as, await save(as, 'Nap', step('nap', 'logic.delay', { seconds: 60 })), { until: ['RUNNING'] });
+  const started = Date.now();
+  await as('POST', `/executions/${id}/pause`);
+  let states = {};
+  for (let i = 0; i < 30 && states.nap?.status !== 'pending'; i += 1) {
+    await wait(100);
+    states = (await as('GET', `/executions/${id}`)).data.nodeStates;
+  }
+  assert.equal(states.nap.status, 'pending');
+  assert.ok(Date.now() - started < 2000);
+  assert.equal((await as('POST', `/executions/${id}/resume`)).data.status, 'RUNNING');
+  await as('POST', `/executions/${id}/cancel`);
+});
+
+test('long waits of one person do not hold up the runs of others', async () => {
+  const [sleeper, neighbour] = [hana, ivan];
+  const slow = await save(sleeper, 'Slow', takesLong);
+  const naps = [await run(sleeper, slow, { until: ['RUNNING'] }), await run(sleeper, slow, { until: ['RUNNING'] }), await run(sleeper, slow, { until: ['RUNNING'] })];
+  assert.equal((await run(neighbour, await save(neighbour, 'Quick', works))).status, 'COMPLETED');
+  for (const nap of naps) await sleeper('POST', `/executions/${nap.id}/cancel`);
+});
+
+test('the runs page names each workflow once, by its newest name', async () => {
+  const as = ivan;
+  const id = await save(as, 'Zebra', works);
+  await run(as, id);
+  await as('PUT', `/workflows/${id}`, { name: 'Ant' });
+  await run(as, id);
+
+  const { meta } = await as('GET', `/executions?workflowId=${id}`);
+  assert.deepEqual(meta.workflows.filter((w) => w.id === id), [{ id, name: 'Ant' }]);
+  assert.equal(meta.total, 2);
+});
+
+test('counts per status are answered from an index, without reading the runs', async () => {
+  await Execution.init();
+  const owner = (await Execution.findOne()).owner;
+  const explained = JSON.stringify(await Execution.aggregate([{ $match: { owner } }, { $group: { _id: '$status', count: { $sum: 1 } } }]).explain('queryPlanner'));
+  assert.match(explained, /IXSCAN/);
+  assert.doesNotMatch(explained, /COLLSCAN/);
+});
+
+test('one person cannot start runs without limit', async () => {
+  const [eager, other] = [jaya, ivan];
+  const id = await save(eager, 'Works', works);
+  const statuses = [];
+  for (let i = 0; i < 31; i += 1) statuses.push((await eager('POST', `/workflows/${id}/execute`)).status);
+  assert.deepEqual([statuses.filter((s) => s === 202).length, statuses.at(-1)], [30, 429]);
+  assert.equal((await other('POST', `/workflows/${await save(other, 'Works', works)}/execute`)).status, 202);
 });

@@ -12,7 +12,7 @@ import { ConfirmModal } from '@/components/ui/Modal';
 import { StatusBadge, Tag } from '@/components/ui/Badge';
 import { workflowApi } from '@/services/workflowApi';
 import { getErrorMessage } from '@/services/api';
-import { useWorkflowStore } from '@/store/workflowStore';
+import { useCatalogStore } from '@/store/catalogStore';
 import { toast } from '@/store/uiStore';
 import { CATEGORY_STYLES, nodeIcon } from '@/utils/nodeIcons';
 import { timeAgo } from '@/utils/format';
@@ -108,7 +108,7 @@ function WorkflowCard({ wf, catalogByType, onDuplicate, onDelete }) {
 
 function WorkflowsList() {
   const router = useRouter();
-  const { catalogByType, loadCatalog } = useWorkflowStore();
+  const { catalogByType, loadCatalog } = useCatalogStore();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [tag, setTag] = useState('');

@@ -15,6 +15,7 @@ import Button from '@/components/ui/Button';
 import { ConfirmModal } from '@/components/ui/Modal';
 import { workflowApi } from '@/services/workflowApi';
 import { getErrorMessage } from '@/services/api';
+import { useCatalogStore } from '@/store/catalogStore';
 import { useWorkflowStore } from '@/store/workflowStore';
 import { toast, useUiStore } from '@/store/uiStore';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
@@ -23,7 +24,8 @@ function Editor() {
   const router = useRouter();
   const { id } = router.query;
   const { fitView } = useReactFlow();
-  const { workflow, dirty, selectedNodeId, loadCatalog, loadWorkflow, markSaved, toPayload, reset } = useWorkflowStore();
+  const { workflow, dirty, selectedNodeId, loadWorkflow, markSaved, toPayload, reset } = useWorkflowStore();
+  const loadCatalog = useCatalogStore((s) => s.loadCatalog);
   const [loadError, setLoadError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [showPalette, setShowPalette] = useState(false); // small-screen drawer

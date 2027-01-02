@@ -1,11 +1,11 @@
 import { memo } from 'react';
 import { Handle, Position } from '@xyflow/react';
 import { WarningCircleIcon } from '@phosphor-icons/react';
-import { useWorkflowStore } from '@/store/workflowStore';
+import { useCatalogStore } from '@/store/catalogStore';
 import { CATEGORY_STYLES, nodeIcon } from '@/utils/nodeIcons';
 import { missingFields } from '@/utils/graph';
 
-/** Ring colors for the per-node execution state (used from Phase 4). */
+/** Ring colors for the per-node execution state. */
 const RUN_RING = {
   pending: 'ring-2 ring-stone-300',
   running: 'ring-2 ring-blue-500 animate-pulse',
@@ -17,7 +17,7 @@ const RUN_RING = {
 const handleClass = '!h-3 !w-3 !border-2 !border-white !bg-stone-400 dark:!border-stone-900';
 
 function CustomNode({ data, selected }) {
-  const def = useWorkflowStore((s) => s.catalogByType[data.nodeType]);
+  const def = useCatalogStore((s) => s.catalogByType[data.nodeType]);
   const style = CATEGORY_STYLES[data.category] || CATEGORY_STYLES.action;
   const Icon = nodeIcon(def?.icon);
   const missing = missingFields(def, data.config);

@@ -79,15 +79,16 @@ class BaseIntegration {
     }
 
     let res;
+    let text;
     try {
       res = await fetch(url, opts);
+      text = await res.text(); // inside the time limit: a service can also stall halfway
     } catch (err) {
       throw new StepError('TRANSIENT', `${this.label}: ${err.name === 'AbortError' ? `timed out after ${TIMEOUT_MS / 1000}s` : `network error (${err.message})`}`);
     } finally {
       clearTimeout(timer);
     }
 
-    const text = await res.text();
     let data = text;
     try {
       data = text ? JSON.parse(text) : {};

@@ -3,7 +3,7 @@ const { body, param, query } = require('express-validator');
 const workflowController = require('../controllers/workflowController');
 const { requireAuth } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
-const { generateLimiter } = require('../middleware/rateLimiter');
+const { generateLimiter, runLimiter } = require('../middleware/rateLimiter');
 
 const router = express.Router();
 const STATUSES = ['draft', 'active', 'paused', 'archived'];
@@ -70,6 +70,7 @@ router.put('/:id', idParam, workflowBody(false), validate, workflowController.up
 router.post('/:id/duplicate', idParam, validate, workflowController.duplicate);
 router.post(
   '/:id/execute',
+  runLimiter,
   idParam,
   body('input').optional().isObject().withMessage('input must be a JSON object'),
   validate,

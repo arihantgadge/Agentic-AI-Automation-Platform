@@ -10,9 +10,12 @@ const API = 'https://discord.com/api/v10';
 // VIEW_CHANNEL (1024) + SEND_MESSAGES (2048)
 const BOT_PERMISSIONS = String(1024 + 2048);
 
+const MAX_KNOWN_CHANNELS = 5000;
+
 class DiscordIntegration extends BaseIntegration {
   constructor() {
     super({ id: 'discord', label: 'Discord', scopes: ['bot'] });
+    this.guildByChannel = new Map(); // a channel never moves to another server
   }
 
   isConfigured() {
@@ -42,7 +45,7 @@ class DiscordIntegration extends BaseIntegration {
     return { Authorization: `Bot ${env.discord.botToken}` };
   }
 
-  async handleCallback({ code, guild_id: guildIdFromQuery }) {
+  async handleCallback({ code }) {
     if (!code) throw new StepError('API_FAILURE', 'Discord did not return an authorization code');
     const token = await this.request(`${API}/oauth2/token`, {
       method: 'POST',
@@ -54,9 +57,9 @@ class DiscordIntegration extends BaseIntegration {
         redirect_uri: env.discord.redirectUri,
       },
     });
-    // The verified guild comes from the token response; the query value is only a fallback.
+    // Only the token response proves which server it is. The guild_id in the URL can be edited by the user.
     const guild = token.guild || {};
-    const guildId = guild.id || guildIdFromQuery;
+    const guildId = guild.id;
     if (!guildId) throw new StepError('API_FAILURE', 'Discord did not say which server the bot was added to');
     return {
       // The bot token lives in env; store a marker so the record reads as connected.
@@ -91,10 +94,27 @@ class DiscordIntegration extends BaseIntegration {
     return super.httpError(status, data);
   }
 
+  /**
+   * All users share one bot, and it can post in every server it was added to. So check that the channel
+   * is in the server this user connected.
+   */
+  async assertOwnChannel(channelId, credentials) {
+    if (!this.guildByChannel.has(channelId)) {
+      const channel = await this.request(`${API}/channels/${channelId}`, { headers: this.botHeaders() });
+      if (this.guildByChannel.size >= MAX_KNOWN_CHANNELS) this.guildByChannel.clear();
+      this.guildByChannel.set(channelId, channel.guild_id || null);
+    }
+    const guildId = credentials?.metadata?.guildId;
+    if (!guildId || this.guildByChannel.get(channelId) !== guildId) {
+      throw new StepError('PERMISSION_DENIED', 'PERMISSION_DENIED: that channel is not in the Discord server you connected. Check the channel ID, or connect that server on the Integrations page.');
+    }
+  }
+
   async execute(action, config, credentials) {
     if (action === 'postMessage') {
       const channelId = String(config.channelId || '').trim();
       if (!/^\d{5,25}$/.test(channelId)) throw new StepError('MISSING_FIELDS', 'Discord channel ID must be the numeric ID (enable Developer Mode, right-click the channel, Copy ID)');
+      await this.assertOwnChannel(channelId, credentials);
       const content = (typeof config.content === 'string' ? config.content : JSON.stringify(config.content)).slice(0, 2000);
       const msg = await this.request(`${API}/channels/${channelId}/messages`, {
         method: 'POST',

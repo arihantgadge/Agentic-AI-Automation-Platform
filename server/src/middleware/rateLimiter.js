@@ -35,6 +35,16 @@ const generateLimiter = rateLimit({
   handler: limitHandler,
 });
 
+/** Starting runs: 30 per minute per user (each run can call paid models and send messages). Use after requireAuth. */
+const runLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  keyGenerator: (req) => req.user.id,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler: limitHandler,
+});
+
 /** Softer global API limit. */
 const globalLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -44,4 +54,4 @@ const globalLimiter = rateLimit({
   handler: limitHandler,
 });
 
-module.exports = { loginLimiter, registerLimiter, generateLimiter, globalLimiter };
+module.exports = { loginLimiter, registerLimiter, generateLimiter, runLimiter, globalLimiter };

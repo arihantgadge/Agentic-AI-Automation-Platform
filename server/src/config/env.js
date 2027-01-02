@@ -32,6 +32,10 @@ const env = {
   mongoUri: process.env.MONGO_URI || '',
   redisUrl: process.env.REDIS_URL || '',
 
+  // Runs that may be in progress at once. Runs mostly wait (for services, or in a Delay step), so this can be
+  // well above the number of CPU cores.
+  executionConcurrency: Math.max(1, parseInt(process.env.EXECUTION_CONCURRENCY, 10) || 10),
+
   jwtSecret: readJwtSecret(),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   credentialEncryptionKey: process.env.CREDENTIAL_ENCRYPTION_KEY || '',

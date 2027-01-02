@@ -13,6 +13,7 @@ const workflowRoutes = require('./routes/workflowRoutes');
 const executionRoutes = require('./routes/executionRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const integrationRoutes = require('./routes/integrationRoutes');
+const { redactUrl } = require('./utils/redactUrl');
 
 const app = express();
 
@@ -21,7 +22,12 @@ app.use(helmet());
 app.use(cors({ origin: env.clientUrls, credentials: true }));
 app.use(compression());
 app.use(express.json({ limit: '1mb' }));
-app.use(morgan(env.isProduction ? 'combined' : 'dev'));
+app.use((req, _res, next) => {
+  req.body ??= {}; // Express 5 leaves it undefined when a request has no body
+  next();
+});
+// OAuth callbacks carry one-time codes in the URL.
+app.use(morgan(env.isProduction ? 'combined' : 'dev', { stream: { write: (line) => process.stdout.write(redactUrl(line)) } }));
 
 app.use('/api/health', healthRoutes);
 app.use('/api', globalLimiter);

@@ -39,8 +39,4 @@ userSchema.pre('save', async function hashPassword() {
   this.password = await bcrypt.hash(this.password, BCRYPT_COST);
 });
 
-userSchema.methods.comparePassword = function comparePassword(candidate) {
-  return bcrypt.compare(candidate, this.password);
-};
-
 module.exports = mongoose.model('User', userSchema);

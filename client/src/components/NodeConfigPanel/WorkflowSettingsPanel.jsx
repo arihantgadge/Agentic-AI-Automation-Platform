@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CheckCircleIcon, WarningCircleIcon, WarningIcon, XIcon } from '@phosphor-icons/react';
+import { useCatalogStore } from '@/store/catalogStore';
 import { useWorkflowStore } from '@/store/workflowStore';
 import { graphIssues } from '@/utils/graph';
 
@@ -9,7 +10,8 @@ const inputCls =
 
 /** Shown in the right panel when no node is selected. */
 export default function WorkflowSettingsPanel() {
-  const { workflow, nodes, edges, catalogByType, updateMeta, selectNode } = useWorkflowStore();
+  const { workflow, nodes, edges, updateMeta, selectNode } = useWorkflowStore();
+  const catalogByType = useCatalogStore((s) => s.catalogByType);
   const [tagDraft, setTagDraft] = useState('');
   if (!workflow) return null;
 

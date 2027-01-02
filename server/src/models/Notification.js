@@ -35,6 +35,8 @@ const notificationSchema = new Schema(
 );
 
 notificationSchema.index({ owner: 1, createdAt: -1 });
+notificationSchema.index({ owner: 1, read: 1 }); // unread count
+notificationSchema.index({ execution: 1 }); // deleting runs
 
 module.exports = mongoose.model('Notification', notificationSchema);
 module.exports.TYPES = TYPES;

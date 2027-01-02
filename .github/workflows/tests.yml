@@ -1,4 +1,4 @@
-# Runs the server's tests after every push. They need no keys: every outside service is a pretend one.
+# Runs the server's tests and builds the website after every push. Neither needs keys: every outside service is a pretend one.
 name: Tests
 
 on: [push, pull_request]
@@ -22,3 +22,19 @@ jobs:
           cache-dependency-path: server/package-lock.json
       - run: npm ci
       - run: npm test
+
+  client:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - run: npm run build

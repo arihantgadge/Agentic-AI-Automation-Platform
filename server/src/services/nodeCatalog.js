@@ -7,6 +7,7 @@
  */
 
 const { parseCron, isValidTimezone } = require('../utils/cron');
+const { topologicalOrder } = require('../utils/topologicalOrder');
 
 const CATEGORIES = [
   { key: 'trigger', label: 'Triggers' },
@@ -298,28 +299,6 @@ function missingRequiredFields(def, config = {}) {
   return def.configSchema.filter((f) => f.required && isEmpty(config[f.name])).map((f) => f.name);
 }
 
-/** True when the directed graph has a cycle (Kahn's algorithm). */
-function hasCycle(nodes, edges) {
-  const indegree = new Map(nodes.map((n) => [n.id, 0]));
-  const out = new Map(nodes.map((n) => [n.id, []]));
-  edges.forEach((e) => {
-    if (!indegree.has(e.source) || !indegree.has(e.target)) return;
-    indegree.set(e.target, indegree.get(e.target) + 1);
-    out.get(e.source).push(e.target);
-  });
-  const queue = [...indegree].filter(([, d]) => d === 0).map(([id]) => id);
-  let visited = 0;
-  while (queue.length) {
-    const id = queue.shift();
-    visited += 1;
-    out.get(id).forEach((t) => {
-      indegree.set(t, indegree.get(t) - 1);
-      if (indegree.get(t) === 0) queue.push(t);
-    });
-  }
-  return visited !== nodes.length;
-}
-
 /**
  * Validates a workflow graph.
  * - errors: structural problems; the graph cannot be saved.
@@ -374,7 +353,7 @@ function validateGraph(nodes = [], edges = []) {
     if (edges.some((e) => e.target === t.id)) errors.push({ nodeId: t.id, message: 'A trigger cannot have incoming connections' });
   });
 
-  if (errors.length === 0 && hasCycle(nodes, edges)) {
+  if (errors.length === 0 && topologicalOrder(ids, edges).hasCycle) {
     warnings.push({ code: 'CYCLE', message: 'The workflow contains a loop; executions need an acyclic graph' });
   }
 

@@ -5,6 +5,7 @@
 const { getNodeDefinition, missingRequiredFields } = require('../services/nodeCatalog');
 const { referencedNodes } = require('../utils/templateResolver');
 const { StepError } = require('../utils/StepError');
+const { topologicalOrder } = require('../utils/topologicalOrder');
 
 /**
  * @returns {{ triggerId, plan: string[], confidence: number, reasoning: string[] }}
@@ -22,33 +23,12 @@ function plan({ nodes, edges }) {
   const triggerId = triggers[0].id;
 
   // Only nodes reachable from the trigger take part in the run.
+  const { outgoing } = topologicalOrder(byId.keys(), edges);
   const reachable = new Set([triggerId]);
-  const stack = [triggerId];
-  while (stack.length) {
-    const id = stack.pop();
-    edges.filter((e) => e.source === id).forEach((e) => {
-      if (!reachable.has(e.target) && byId.has(e.target)) {
-        reachable.add(e.target);
-        stack.push(e.target);
-      }
-    });
-  }
+  for (const id of reachable) outgoing.get(id).forEach((e) => reachable.add(e.target)); // a Set also visits what is added on the way
 
-  // Kahn's algorithm over the reachable subgraph.
-  const sub = edges.filter((e) => reachable.has(e.source) && reachable.has(e.target));
-  const indeg = new Map([...reachable].map((id) => [id, 0]));
-  sub.forEach((e) => indeg.set(e.target, indeg.get(e.target) + 1));
-  const queue = [triggerId];
-  const order = [];
-  while (queue.length) {
-    const id = queue.shift();
-    order.push(id);
-    sub.filter((e) => e.source === id).forEach((e) => {
-      indeg.set(e.target, indeg.get(e.target) - 1);
-      if (indeg.get(e.target) === 0) queue.push(e.target);
-    });
-  }
-  if (order.length !== reachable.size) {
+  const { order, hasCycle } = topologicalOrder(reachable, edges);
+  if (hasCycle) {
     throw new StepError('PLANNING_FAILED', 'The workflow contains a loop, so no execution order exists');
   }
 

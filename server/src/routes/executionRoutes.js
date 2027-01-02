@@ -3,6 +3,7 @@ const { param, query } = require('express-validator');
 const executionController = require('../controllers/executionController');
 const { requireAuth } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
+const { runLimiter } = require('../middleware/rateLimiter');
 const { STATUSES, TERMINAL } = require('../models/Execution');
 
 const router = express.Router();
@@ -38,6 +39,6 @@ router.get('/:id/timeline', idParam, executionController.timeline);
 router.post('/:id/pause', idParam, executionController.pause);
 router.post('/:id/resume', idParam, executionController.resume);
 router.post('/:id/cancel', idParam, executionController.cancel);
-router.post('/:id/retry', idParam, executionController.retry);
+router.post('/:id/retry', runLimiter, idParam, executionController.retry);
 
 module.exports = router;

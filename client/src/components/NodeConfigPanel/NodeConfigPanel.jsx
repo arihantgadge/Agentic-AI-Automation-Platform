@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { CheckIcon, CopyIcon, TrashIcon } from '@phosphor-icons/react';
 import FieldRenderer from './FieldRenderer';
+import { useCatalogStore } from '@/store/catalogStore';
 import { useWorkflowStore } from '@/store/workflowStore';
 import { CATEGORY_STYLES, nodeIcon } from '@/utils/nodeIcons';
 import { missingFields, upstreamNodes } from '@/utils/graph';
@@ -31,7 +32,8 @@ function VariableChip({ text }) {
 
 /** Right-hand panel for the selected node. */
 export default function NodeConfigPanel({ nodeId }) {
-  const { nodes, edges, catalogByType, updateNodeConfig, updateNodeData, deleteNode } = useWorkflowStore();
+  const { nodes, edges, updateNodeConfig, updateNodeData, deleteNode } = useWorkflowStore();
+  const catalogByType = useCatalogStore((s) => s.catalogByType);
   const node = nodes.find((n) => n.id === nodeId);
   if (!node) return null;
 

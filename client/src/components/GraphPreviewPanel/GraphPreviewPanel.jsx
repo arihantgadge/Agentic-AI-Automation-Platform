@@ -1,4 +1,5 @@
 import { CheckCircleIcon, CpuIcon, InfoIcon, PathIcon, WarningIcon } from '@phosphor-icons/react';
+import { useCatalogStore } from '@/store/catalogStore';
 import { useWorkflowStore } from '@/store/workflowStore';
 import { CATEGORY_STYLES, nodeIcon } from '@/utils/nodeIcons';
 import { AGENT_COLORS } from '@/utils/constants';
@@ -23,7 +24,8 @@ function agentFor(category) {
  * the execution plan the planner agent will follow, and checks to fix.
  */
 export default function GraphPreviewPanel({ result }) {
-  const { nodes, edges, catalogByType, selectNode } = useWorkflowStore();
+  const { nodes, edges, selectNode } = useWorkflowStore();
+  const catalogByType = useCatalogStore((s) => s.catalogByType);
   if (!result) return null;
 
   const plan = executionPlan(nodes, edges);

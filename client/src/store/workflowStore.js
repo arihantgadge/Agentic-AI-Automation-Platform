@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { addEdge } from '@xyflow/react';
-import { workflowApi } from '@/services/workflowApi';
+import { useCatalogStore } from '@/store/catalogStore';
 import { defaultConfig, newNodeId } from '@/utils/graph';
 
 /** Change types that do not alter the saved graph. */
@@ -24,23 +24,6 @@ const toFlowEdge = (e) => ({
 });
 
 export const useWorkflowStore = create((set, get) => ({
-  // ---- Node catalog (shared by palette, canvas, config panel) ----
-  catalog: null,
-  catalogByType: {},
-  catalogError: null,
-
-  loadCatalog: async () => {
-    if (get().catalog) return get().catalog;
-    try {
-      const catalog = await workflowApi.catalog();
-      set({ catalog, catalogByType: Object.fromEntries(catalog.nodes.map((n) => [n.type, n])), catalogError: null });
-      return catalog;
-    } catch (err) {
-      set({ catalogError: err });
-      throw err;
-    }
-  },
-
   // ---- Editor state ----
   workflow: null, // metadata only
   nodes: [],
@@ -114,7 +97,7 @@ export const useWorkflowStore = create((set, get) => ({
     })),
 
   addNode: (nodeType, position) => {
-    const def = get().catalogByType[nodeType];
+    const def = useCatalogStore.getState().catalogByType[nodeType];
     if (!def) return null;
     const id = newNodeId();
     const node = {

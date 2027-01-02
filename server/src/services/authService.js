@@ -1,7 +1,11 @@
 const jwt = require('jsonwebtoken');
+const bcrypt = require('bcryptjs');
 const User = require('../models/User');
 const { env } = require('../config/env');
 const { AppError } = require('../utils/AppError');
+
+/** Hash of a random value nobody knows. Compared when an email has no account, so both answers take equally long. */
+const UNKNOWN_USER_HASH = '$2b$12$37FeKEbk5amimbkcqxyareKgkMWi1Ygv9Pib0hpEoPilZWnmv9CTK';
 
 function signToken(user) {
   return jwt.sign({ sub: user.id, role: user.role }, env.jwtSecret, {
@@ -9,8 +13,14 @@ function signToken(user) {
   });
 }
 
+/**
+ * Checks a login token. Tokens with a `purpose` (the OAuth `state`) are signed with the same secret but
+ * travel in URLs, so they must never work as a login.
+ */
 function verifyToken(token) {
-  return jwt.verify(token, env.jwtSecret);
+  const payload = jwt.verify(token, env.jwtSecret, { algorithms: ['HS256'] });
+  if (payload.purpose) throw new Error('Not a login token');
+  return payload;
 }
 
 async function register({ name, email, password }) {
@@ -33,8 +43,8 @@ async function register({ name, email, password }) {
 
 async function login({ email, password }) {
   const user = await User.findOne({ email: email.toLowerCase() }).select('+password');
-  const valid = user && user.isActive && (await user.comparePassword(password));
-  if (!valid) {
+  const passwordOk = await bcrypt.compare(password, user?.password || UNKNOWN_USER_HASH);
+  if (!passwordOk || !user?.isActive) {
     throw new AppError('UNAUTHORIZED', 'Invalid email or password');
   }
 

@@ -11,6 +11,7 @@ import GraphPreviewPanel from '@/components/GraphPreviewPanel/GraphPreviewPanel'
 import NodeConfigPanel from '@/components/NodeConfigPanel/NodeConfigPanel';
 import { workflowApi } from '@/services/workflowApi';
 import { getErrorMessage } from '@/services/api';
+import { useCatalogStore } from '@/store/catalogStore';
 import { useWorkflowStore } from '@/store/workflowStore';
 import { toast } from '@/store/uiStore';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
@@ -38,7 +39,8 @@ function GeneratingOverlay() {
 function Builder() {
   const router = useRouter();
   const { fitView } = useReactFlow();
-  const { workflow, nodes, dirty, selectedNodeId, loadCatalog, loadDraft, reset, toPayload, setSelectedNodeId } = useWorkflowStore();
+  const { workflow, nodes, dirty, selectedNodeId, loadDraft, reset, toPayload, setSelectedNodeId } = useWorkflowStore();
+  const loadCatalog = useCatalogStore((s) => s.loadCatalog);
   const [prompt, setPrompt] = useState('');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -106,7 +108,7 @@ function Builder() {
             saving={saving}
             onSave={save}
             onRun={() => {}}
-            runDisabledReason="Save the workflow first. Running arrives with the execution engine (Phase 4)."
+            runDisabledReason="Save the workflow first, then you can run it."
           />
         ) : null}
 
